@@ -4,6 +4,7 @@
 #include <chrono>
 #include <string_view>
 
+#include "aos/application_interface/application.h"
 #include "aos/events/event_loop.h"
 #include "aos/testing/ping_pong/ping_static.h"
 #include "aos/testing/ping_pong/pong_static.h"
@@ -11,8 +12,13 @@
 namespace aos {
 
 // Class which sends out a Ping message every X ms, and times the response.
-class Ping {
+class Ping : public aos::AosApplication {
  public:
+  static Result<std::unique_ptr<AosApplication>> Create(
+      EventLoop *const event_loop) {
+    return std::make_unique<Ping>(event_loop);
+  }
+
   Ping(EventLoop *event_loop, std::string_view channel_name = "/test");
 
   void set_quiet(bool quiet) { quiet_ = quiet; }

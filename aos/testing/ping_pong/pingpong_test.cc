@@ -2,6 +2,7 @@
 #include "absl/log/absl_log.h"
 #include "gtest/gtest.h"
 
+#include "aos/application_interface/simulated_event_loop_wrapper.h"
 #include "aos/events/simulated_event_loop.h"
 #include "aos/json_to_flatbuffer.h"
 #include "aos/testing/path.h"
@@ -20,10 +21,7 @@ class PingPongTest : public ::testing::Test {
       : config_(aos::configuration::ReadConfig(
             ArtifactPath("aos/testing/ping_pong/pingpong_config.json"))),
         event_loop_factory_(&config_.message()),
-        ping_event_loop_(event_loop_factory_.MakeEventLoop("ping")),
-        ping_(ping_event_loop_.get()),
-        pong_event_loop_(event_loop_factory_.MakeEventLoop("pong")),
-        pong_(pong_event_loop_.get()) {}
+        apps_(InstantiateApplications(event_loop_factory_).value()) {}
 
   // Config and factory.
   // The factory is a factory for connected event loops.  Each application needs
@@ -33,13 +31,8 @@ class PingPongTest : public ::testing::Test {
   aos::FlatbufferDetachedBuffer<aos::Configuration> config_;
   SimulatedEventLoopFactory event_loop_factory_;
 
-  // Event loop and app for Ping
-  std::unique_ptr<EventLoop> ping_event_loop_;
-  Ping ping_;
-
-  // Event loop and app for Pong
-  std::unique_ptr<EventLoop> pong_event_loop_;
-  Pong pong_;
+  // Application instances managed by the wrapper
+  ApplicationHandles apps_;
 };
 
 // Tests that we can startup at all.  This confirms that the channels are all in
@@ -93,10 +86,7 @@ class MultiNodePingPongTest : public ::testing::Test {
             configuration::GetNode(event_loop_factory_.configuration(), "pi1")),
         pi2_(
             configuration::GetNode(event_loop_factory_.configuration(), "pi2")),
-        ping_event_loop_(event_loop_factory_.MakeEventLoop("ping", pi1_)),
-        ping_(ping_event_loop_.get()),
-        pong_event_loop_(event_loop_factory_.MakeEventLoop("pong", pi2_)),
-        pong_(pong_event_loop_.get()) {}
+        apps_(InstantiateApplications(event_loop_factory_).value()) {}
 
   // Config and factory.
   // The factory is a factory for connected event loops.  Each application needs
@@ -110,13 +100,8 @@ class MultiNodePingPongTest : public ::testing::Test {
   const Node *pi1_;
   const Node *pi2_;
 
-  // Event loop and app for Ping
-  std::unique_ptr<EventLoop> ping_event_loop_;
-  Ping ping_;
-
-  // Event loop and app for Pong
-  std::unique_ptr<EventLoop> pong_event_loop_;
-  Pong pong_;
+  // Application instances managed by the wrapper
+  ApplicationHandles apps_;
 };
 
 // Tests that the number of pong messages matches the number of ping messages
