@@ -1,11 +1,31 @@
 #ifndef AOS_EVENTS_INTRUSIVE_RB_TREE_H_
 #define AOS_EVENTS_INTRUSIVE_RB_TREE_H_
 
+#include <concepts>
 #include <cstdint>
+#include <utility>
 
 #include "absl/log/absl_check.h"
 
 namespace aos {
+
+// The links and the ordering a tree needs from its Traits.  A Traits missing
+// a piece, or handing back a copy where a reference is needed, fails here
+// rather than partway down a rotation.
+template <typename Traits, typename Node>
+concept RbTreeTraits = requires(Node *node) {
+  { Traits::left(node) } -> std::same_as<Node *&>;
+  { Traits::right(node) } -> std::same_as<Node *&>;
+  { Traits::parent(node) } -> std::same_as<Node *&>;
+  { Traits::red(node) } -> std::same_as<bool &>;
+  { Traits::Less(node, node) } -> std::convertible_to<bool>;
+};
+
+// Find()'s half, split out because the key type is only known at the call.
+template <typename Traits, typename Node, typename Key>
+concept RbTreeComparable = requires(const Node *node, const Key &key) {
+  { Traits::Compare(node, key) } -> std::convertible_to<int>;
+};
 
 // An ordered set whose links live on the elements themselves.
 //
@@ -20,26 +40,20 @@ namespace aos {
 // caller that inserts at both ends pays O(n) for half its inserts.  A tree
 // has no bad end to search from.
 //
-// Traits supplies the links:
-//   static Node *&left(Node *node);
-//   static Node *&right(Node *node);
-//   static Node *&parent(Node *node);
-//   static bool &red(Node *node);
+// Traits supplies the links and the ordering; RbTreeTraits and
+// RbTreeComparable above spell out what.
 //
-// and the ordering:
-//   static bool Less(Node *a, Node *b);
-//   static int Compare(const Node *node, const Key &key);   // for Find()
-//
-// Less() must be a strict weak ordering, and a total one: two nodes that
-// compare equal in both directions are not handled, so a caller whose natural
-// key can tie needs a tiebreaker in it -- a set keyed on deadlines wants a
-// sequence number beside them.
+// Less() must be a strict weak ordering, and a total one: Insert() refuses a
+// node that ties one already in the tree, so a caller whose natural key can
+// tie needs a tiebreaker in it -- a set keyed on deadlines wants a sequence
+// number beside them.
 //
 // left/right/parent/red belong to this class -- nothing else may read or
 // write them while a node is in the tree.  A node's key must not change while
 // it is in one either: the position is fixed at Insert() and never revisited.
 // Changing a key means Remove(), then write it, then Insert().
 template <typename Node, typename Traits>
+  requires RbTreeTraits<Traits, Node>
 class IntrusiveRbTree {
  public:
   bool empty() const { return root_ == nullptr; }
@@ -66,6 +80,7 @@ class IntrusiveRbTree {
   // so a user keyed on something cheap (an fd) can look one up without
   // building a whole Node to compare against.
   template <typename Key>
+    requires RbTreeComparable<Traits, Node, Key>
   Node *Find(const Key &key) const {
     Node *node = root_;
     while (node != nullptr) {
@@ -104,7 +119,11 @@ class IntrusiveRbTree {
   iterator end() const { return iterator(nullptr); }
 
   // Adds node, which must not already be in a tree.
-  void Insert(Node *node) {
+  //
+  // Returns an iterator on node and true, or, if a node already in the tree
+  // ties it, an iterator on that one and false, like std::set::insert().  The
+  // rejected node is untouched, so it can be re-keyed and offered again.
+  std::pair<iterator, bool> Insert(Node *node) {
     ABSL_CHECK(Traits::left(node) == nullptr)
         << ": inserting a node that is already in a tree";
     ABSL_CHECK(Traits::right(node) == nullptr)
@@ -119,8 +138,15 @@ class IntrusiveRbTree {
     Node **link = &root_;
     while (*link != nullptr) {
       parent = *link;
-      link =
-          Less(node, parent) ? &Traits::left(parent) : &Traits::right(parent);
+      if (Less(node, parent)) {
+        link = &Traits::left(parent);
+      } else if (Less(parent, node)) {
+        link = &Traits::right(parent);
+      } else {
+        // An equal node always sits on the path a search for it takes, so
+        // comparing both ways at each step finds the tie wherever it is.
+        return {iterator(parent), false};
+      }
     }
     *link = node;
     Traits::parent(node) = parent;
@@ -130,6 +156,7 @@ class IntrusiveRbTree {
       min_ = node;
     }
     InsertFixup(node);
+    return {iterator(node), true};
   }
 
   // Removes node, which must be in this tree.
@@ -143,9 +170,9 @@ class IntrusiveRbTree {
 
     // CLRS deletion with nullptr for the leaves.  `child` takes the spliced
     // node's place and may be null, so its parent is tracked alongside -- that
-    // is what the fixup needs and cannot ask a null child for.
-    Node *spliced = node;
-    bool spliced_was_red = Traits::red(spliced);
+    // is what the fixup needs and cannot ask a null child for.  With a child
+    // on only one side, node itself is what gets spliced out.
+    bool spliced_was_red = Traits::red(node);
     Node *child = nullptr;
     Node *child_parent = nullptr;
 
@@ -158,7 +185,7 @@ class IntrusiveRbTree {
       child_parent = Traits::parent(node);
       Transplant(node, child);
     } else {
-      spliced = Leftmost(Traits::right(node));
+      Node *const spliced = Leftmost(Traits::right(node));
       spliced_was_red = Traits::red(spliced);
       child = Traits::right(spliced);
       if (Traits::parent(spliced) == node) {

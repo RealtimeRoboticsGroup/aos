@@ -5,6 +5,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -17,7 +18,7 @@ namespace {
 struct TestNode {
   explicit TestNode(int key) : key(key) {}
 
-  int key;
+  int key = 0;
   TestNode *left = nullptr;
   TestNode *right = nullptr;
   TestNode *parent = nullptr;
@@ -38,6 +39,28 @@ struct TestTraits {
 };
 
 using Tree = IntrusiveRbTree<TestNode, TestTraits>;
+
+// The Traits requirements are a concept, so a Traits missing a piece, or
+// handing back a copy where the tree needs a reference, is rejected here.
+static_assert(RbTreeTraits<TestTraits, TestNode>);
+static_assert(RbTreeComparable<TestTraits, TestNode, int>);
+
+struct NoRedTraits {
+  static TestNode *&left(TestNode *node) { return node->left; }
+  static TestNode *&right(TestNode *node) { return node->right; }
+  static TestNode *&parent(TestNode *node) { return node->parent; }
+  static bool Less(TestNode *a, TestNode *b) { return a->key < b->key; }
+};
+static_assert(!RbTreeTraits<NoRedTraits, TestNode>);
+
+struct CopiedLinkTraits : public TestTraits {
+  static TestNode *left(TestNode *node) { return node->left; }
+};
+static_assert(!RbTreeTraits<CopiedLinkTraits, TestNode>);
+
+// Find() takes its key type from the call, so Compare() is only required
+// once something asks for that key.
+static_assert(!RbTreeComparable<TestTraits, TestNode, std::string>);
 
 // The ordering checks below cannot see whether this is still a red-black
 // tree, and an unbalanced one still answers every query correctly -- it just
@@ -154,6 +177,56 @@ TEST(IntrusiveRbTreeTest, HoldsOneNode) {
   ExpectHolds(tree, {7});
   EXPECT_EQ(tree.front(), only);
   EXPECT_EQ(Tree::Next(only), nullptr) << ": Next() past the last node";
+}
+
+TEST(IntrusiveRbTreeTest, InsertHandsBackAnIteratorOnTheNewNode) {
+  NodePool pool;
+  Tree tree;
+  tree.Insert(pool.Make(1));
+  TestNode *const last = pool.Make(3);
+  tree.Insert(last);
+
+  TestNode *const middle = pool.Make(2);
+  const std::pair<Tree::iterator, bool> result = tree.Insert(middle);
+  EXPECT_TRUE(result.second);
+  Tree::iterator it = result.first;
+  EXPECT_EQ(*it, middle);
+  ++it;
+  EXPECT_EQ(*it, last);
+}
+
+TEST(IntrusiveRbTreeTest, RefusesToInsertATiedKey) {
+  NodePool pool;
+  Tree tree;
+  std::vector<TestNode *> held;
+  for (const int key : {40, 20, 60, 10, 30, 50, 70}) {
+    held.push_back(pool.Make(key));
+    tree.Insert(held.back());
+  }
+
+  // The root, an interior node, and a leaf: wherever the search stops.
+  for (const int key : {40, 20, 70}) {
+    TestNode *const tied = pool.Make(key);
+    const std::pair<Tree::iterator, bool> result = tree.Insert(tied);
+    EXPECT_FALSE(result.second) << ": inserted a node tying " << key;
+    EXPECT_EQ((*result.first)->key, key);
+    EXPECT_NE(*result.first, tied) << ": handed back the rejected node";
+
+    // Untouched, so it has still never been in a tree.
+    EXPECT_EQ(tied->left, nullptr);
+    EXPECT_EQ(tied->right, nullptr);
+    EXPECT_EQ(tied->parent, nullptr);
+    EXPECT_FALSE(tied->red);
+  }
+
+  ExpectHolds(tree, {10, 20, 30, 40, 50, 60, 70});
+
+  // And in it goes once its key no longer ties.
+  TestNode *const retried = pool.Make(40);
+  ASSERT_FALSE(tree.Insert(retried).second);
+  retried->key = 45;
+  EXPECT_TRUE(tree.Insert(retried).second);
+  ExpectHolds(tree, {10, 20, 30, 40, 45, 50, 60, 70});
 }
 
 TEST(IntrusiveRbTreeTest, OrdersByTheTraitsKey) {
@@ -311,23 +384,20 @@ TEST(IntrusiveRbTreeTest, MatchesAStdSetOnRandomInput) {
   std::vector<TestNode *> live;
 
   for (int i = 0; i < 2000; ++i) {
-    // Insert unless the tree is full -- the order the tree documents is
-    // total, so the model must never hold a key twice, and once every key is
-    // taken the only legal move is a removal.
-    const bool insert =
-        live.empty() ||
-        (static_cast<int>(model.size()) < kKeySpace && (gen() % 3) != 0);
+    const bool insert = live.empty() || (gen() % 3) != 0;
     if (insert) {
-      // Probe upward from a random key rather than redrawing, which would
-      // spin for as long as the tree stays nearly full.
-      int key = key_dist(gen);
-      while (model.count(key) != 0) {
-        key = (key + 1) % kKeySpace;
-      }
+      // Drawing keys the tree already holds is the point: std::set::insert()
+      // answers those the same way, so the model checks the rejections too.
+      // Two draws in five tie.
+      const int key = key_dist(gen);
       TestNode *node = pool.Make(key);
-      tree.Insert(node);
-      live.push_back(node);
-      model.insert(key);
+      const bool expected = model.insert(key).second;
+      const std::pair<Tree::iterator, bool> result = tree.Insert(node);
+      ASSERT_EQ(result.second, expected) << ": disagreed on key " << key;
+      ASSERT_EQ((*result.first)->key, key);
+      if (result.second) {
+        live.push_back(node);
+      }
     } else {
       const size_t index = gen() % live.size();
       TestNode *node = live[index];
