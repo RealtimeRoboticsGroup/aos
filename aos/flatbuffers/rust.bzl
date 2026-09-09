@@ -39,13 +39,13 @@ def _flatbuffer_rust_lib_gen_impl(ctx):
     )
     return [DefaultInfo(files = depset([output]))]
 
-"""Generates a lib.rs for a flatbuffer_rust_library.
+_flatbuffer_rust_lib_gen = rule(
+    doc = """Generates a lib.rs for a flatbuffer_rust_library.
 
 flatc generates individual .rs files for us. It can also generate a top-level mod.rs to be included
 in a crate, but that is laid out to include all flatbuffers files in a project. That's not a good
 fit for Bazel rules and monorepos, so we generate an alternative that imports all dependencies under
-their expected names."""
-_flatbuffer_rust_lib_gen = rule(
+their expected names.""",
     implementation = _flatbuffer_rust_lib_gen_impl,
     attrs = {
         "dep_srcs": attr.label_list(mandatory = True, providers = [FlatbufferLibraryInfo], doc = "The _srcs rules for all our direct dependencies"),

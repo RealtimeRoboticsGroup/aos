@@ -43,13 +43,13 @@ DEFAULT_FLATC_RUST_ARGS = [
     "--gen-name-strings",
 ]
 
-"""Contains information about a set of flatbuffers which have their code for
-reading/writing generated in a single library-style rule.
-
-Fields:
-    srcs: [File], the .fbs source files
-"""
-FlatbufferLibraryInfo = provider()
+FlatbufferLibraryInfo = provider(
+    doc = """Contains information about a set of flatbuffers which have their code for
+reading/writing generated in a single library-style rule.""",
+    fields = {
+        "srcs": "[File], the .fbs source files",
+    },
+)
 
 def _get_flatbuffer_src_root_folder_and_path(src):
     """Helper to get a consistent root folder and path for generated and non-generated flatbuffers inside and outside the build repo"""
