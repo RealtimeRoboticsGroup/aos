@@ -26,9 +26,17 @@ filegroup(
         "invalid_logging_configuration.json",
         "invalid_nodes.json",
         "invalid_source_node.json",
+        "label_import.json",
+        "label_import_no_colon.json",
+        "label_import_no_slashes.json",
+        "label_import_single_slash.json",
         "logger_node_addition.json",
         "multinode_merge.json",
         "multinode_merge_expected.json",
+        "nested_repository_import.json",
+        "other_repo/aos/testdata/config3.json",
+        "other_repo/root.json",
+        "repository_import.json",
         "self_forward.json",
     ],
     visibility = ["//visibility:public"],
@@ -56,6 +64,24 @@ aos_config(
     name = "generated_config",
     src = "generated.json",
     target_compatible_with = ["@platforms//os:linux"],
+    deps = [":empty_config"],
+)
+
+# Exercises resolving "@aos//..." imports in aos_config.
+aos_config(
+    name = "repository_import_config",
+    src = "repository_import_flattened.json",
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//aos:__pkg__"],
+    deps = ["@aos//aos/testdata:empty_config"],
+)
+
+# Exercises resolving "//..." imports in aos_config.
+aos_config(
+    name = "label_import_config",
+    src = "label_import_flattened.json",
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//aos:__pkg__"],
     deps = [":empty_config"],
 )
 

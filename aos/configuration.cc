@@ -1048,9 +1048,64 @@ std::string RemoveDotDots(const std::string_view filename) {
   return absl::StrJoin(split, "/");
 }
 
+struct ResolvedImport {
+  std::string path;
+  // Directory of the repository the imported file is in.
+  std::string repository_root;
+};
+
+// Resolves an import of the form "//package:file.json" or
+// "@repo//package:file.json" to a path.  "//" is relative to
+// current_repository_root, the repository of the importing file.  Returns
+// std::nullopt if the repository is unknown or the import is malformed.
+std::optional<ResolvedImport> ResolveLabelImport(
+    std::string_view import, std::string_view current_repository_root,
+    const RepositoryRoots &repository_roots) {
+  const size_t slashes = import.find("//");
+  if (slashes == std::string_view::npos ||
+      (slashes != 0 && !import.starts_with("@"))) {
+    ABSL_LOG(ERROR) << ": Import " << import
+                    << " must be of the form //package:file.json or "
+                       "@repo//package:file.json.";
+    return std::nullopt;
+  }
+  std::string_view package = import.substr(slashes + 2);
+  const size_t colon = package.find(':');
+  if (colon == std::string_view::npos) {
+    ABSL_LOG(ERROR) << ": Import " << import
+                    << " must name the file after a colon, as in "
+                       "//package:file.json.";
+    return std::nullopt;
+  }
+  const std::string_view file = package.substr(colon + 1);
+  package = package.substr(0, colon);
+
+  std::string repository_root(current_repository_root);
+  if (slashes != 0) {
+    const std::string_view repository = import.substr(1, slashes - 1);
+    auto it = repository_roots.repositories.find(repository);
+    if (it == repository_roots.repositories.end()) {
+      ABSL_LOG(ERROR) << ": Unknown repository @" << repository << " in import "
+                      << import
+                      << ".  Configs which import from other repositories "
+                         "need to be flattened with aos_config, with the "
+                         "imported config listed in deps.";
+      return std::nullopt;
+    }
+    repository_root = it->second;
+  }
+  std::string path =
+      package.empty() ? absl::StrCat(repository_root, "/", file)
+                      : absl::StrCat(repository_root, "/", package, "/", file);
+  return ResolvedImport{.path = std::move(path),
+                        .repository_root = std::move(repository_root)};
+}
+
 std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
     const std::string_view path, absl::btree_set<std::string> *visited_paths,
-    const std::vector<std::string_view> &extra_import_paths) {
+    const std::vector<std::string_view> &extra_import_paths,
+    const RepositoryRoots &repository_roots,
+    std::string_view current_repository_root) {
   std::string binary_path = MaybeReplaceExtension(path, ".json", ".bfbs");
   ABSL_VLOG(1) << "Looking up: " << path << ", starting with: " << binary_path;
   bool binary_path_exists = util::PathExists(binary_path);
@@ -1153,11 +1208,24 @@ std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
 
     const std::string path_folder(ExtractFolder(path));
     for (const flatbuffers::String *str : *v) {
-      const std::string included_config =
-          path_folder + "/" + std::string(str->string_view());
+      std::string included_config;
+      std::string included_repository_root(current_repository_root);
+      if (str->string_view().starts_with("@") ||
+          str->string_view().starts_with("//")) {
+        std::optional<ResolvedImport> resolved = ResolveLabelImport(
+            str->string_view(), current_repository_root, repository_roots);
+        if (!resolved.has_value()) {
+          return std::nullopt;
+        }
+        included_config = std::move(resolved->path);
+        included_repository_root = std::move(resolved->repository_root);
+      } else {
+        included_config = path_folder + "/" + std::string(str->string_view());
+      }
 
       const auto optional_config =
-          MaybeReadConfig(included_config, visited_paths, extra_import_paths);
+          MaybeReadConfig(included_config, visited_paths, extra_import_paths,
+                          repository_roots, included_repository_root);
       if (!optional_config.has_value()) {
         return std::nullopt;
       }
@@ -1580,7 +1648,8 @@ FlatbufferDetachedBuffer<Configuration> MergeConfiguration(
 
 std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths) {
+    const std::vector<std::string_view> &extra_import_paths,
+    const RepositoryRoots &repository_roots) {
   // Add the executable directory to the search path.  That makes it so that
   // tools can be run from any directory without hard-coding an absolute path to
   // the config into all binaries.
@@ -1599,7 +1668,8 @@ std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
   // We only want to read a file once.  So track the visited files in a set.
   absl::btree_set<std::string> visited_paths;
   std::optional<FlatbufferDetachedBuffer<Configuration>> read_config =
-      MaybeReadConfig(path, &visited_paths, extra_import_paths_with_exe);
+      MaybeReadConfig(path, &visited_paths, extra_import_paths_with_exe,
+                      repository_roots, repository_roots.current);
 
   if (read_config == std::nullopt) {
     return read_config;
@@ -1617,8 +1687,10 @@ std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
 
 FlatbufferDetachedBuffer<Configuration> ReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths) {
-  auto optional_config = MaybeReadConfig(path, extra_import_paths);
+    const std::vector<std::string_view> &extra_import_paths,
+    const RepositoryRoots &repository_roots) {
+  auto optional_config =
+      MaybeReadConfig(path, extra_import_paths, repository_roots);
   ABSL_CHECK(optional_config) << "Could not read config. See above errors";
   return std::move(*optional_config);
 }

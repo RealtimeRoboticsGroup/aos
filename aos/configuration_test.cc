@@ -77,6 +77,97 @@ TEST_F(ConfigurationTest, MergeKeepsShmHugePageSettings) {
   EXPECT_EQ(merged.message().shm_hugepage_threshold(), 5678u);
 }
 
+// Tests that imports of the form @repo//package:file.json are resolved using
+// the provided repository roots, and that relative imports inside the imported
+// file are still relative to it.
+TEST_F(ConfigurationTest, RepositoryImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const RepositoryRoots repository_roots{
+      .current = ".",
+      .repositories = {{"aos", std::string(absl::StripSuffix(
+                                   config1, "/aos/testdata/config1.json"))}}};
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/repository_import.json"), {},
+                 repository_roots);
+
+  EXPECT_EQ(absl::StripSuffix(util::ReadFileToStringOrDie(
+                                  ArtifactPath("aos/testdata/expected.json")),
+                              "\n"),
+            FlatbufferToJson(config, {.multi_line = true}));
+}
+
+// Tests that imports of the form //package:file.json are resolved relative to
+// the repository the top level config is in.
+TEST_F(ConfigurationTest, LabelImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const RepositoryRoots repository_roots{
+      .current =
+          std::string(absl::StripSuffix(config1, "/aos/testdata/config1.json")),
+      .repositories = {}};
+  FlatbufferDetachedBuffer<Configuration> config = ReadConfig(
+      ArtifactPath("aos/testdata/label_import.json"), {}, repository_roots);
+
+  EXPECT_EQ(absl::StripSuffix(util::ReadFileToStringOrDie(
+                                  ArtifactPath("aos/testdata/expected.json")),
+                              "\n"),
+            FlatbufferToJson(config, {.multi_line = true}));
+}
+
+// Tests that a //package:file.json import inside a file imported from another
+// repository resolves within that repository, not the top level one.
+TEST_F(ConfigurationTest, NestedLabelImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const std::string root(
+      absl::StripSuffix(config1, "/aos/testdata/config1.json"));
+  const RepositoryRoots repository_roots{
+      .current = root,
+      .repositories = {{"other", root + "/aos/testdata/other_repo"}}};
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/nested_repository_import.json"), {},
+                 repository_roots);
+
+  ASSERT_EQ(config.message().channels()->size(), 1u);
+  EXPECT_EQ(config.message().channels()->Get(0)->name()->string_view(),
+            "/other");
+}
+
+// Tests that an import from an unknown repository fails cleanly.
+TEST_F(ConfigurationTest, UnknownRepositoryImport) {
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/repository_import.json"))
+          .has_value());
+}
+
+// Tests that malformed label imports fail cleanly.
+TEST_F(ConfigurationTest, MalformedLabelImport) {
+  // //package/file.json names a package, not a file.
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/label_import_no_colon.json"))
+          .has_value());
+  // @repo without // isn't a label.
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/label_import_no_slashes.json"))
+          .has_value());
+  // A single / after @repo isn't a label either.
+  EXPECT_FALSE(MaybeReadConfig(
+                   ArtifactPath("aos/testdata/label_import_single_slash.json"))
+                   .has_value());
+}
+
+// Tests that aos_config resolves @aos//... imports when flattening.
+TEST_F(ConfigurationTest, FlattenedRepositoryImport) {
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/repository_import_config.json"));
+  EXPECT_FALSE(config.message().has_imports());
+}
+
+// Tests that aos_config resolves //... imports when flattening.
+TEST_F(ConfigurationTest, FlattenedLabelImport) {
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/label_import_config.json"));
+  EXPECT_FALSE(config.message().has_imports());
+}
+
 // Tests that we can get back a ChannelIndex.
 TEST_F(ConfigurationTest, ChannelIndex) {
   FlatbufferDetachedBuffer<Configuration> config =
