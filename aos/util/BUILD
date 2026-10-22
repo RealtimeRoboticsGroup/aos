@@ -482,12 +482,23 @@ flatbuffer_ts_library(
 
 cc_library(
     name = "proc_stat",
-    srcs = ["proc_stat.cc"],
+    srcs = select({
+        "@platforms//os:linux": ["proc_stat_linux.cc"],
+        "@platforms//os:macos": ["proc_stat_darwin.cc"],
+        "//conditions:default": [],
+    }),
     hdrs = ["proc_stat.h"],
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     visibility = ["//visibility:public"],
     deps = [
+        "//aos/time",
+        "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/numeric:int128",
         "@com_google_absl//absl/strings",
     ],
 )
@@ -496,7 +507,6 @@ cc_library(
     name = "top",
     srcs = ["top.cc"],
     hdrs = ["top.h"],
-    target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":proc_stat",
         ":process_info_fbs",
