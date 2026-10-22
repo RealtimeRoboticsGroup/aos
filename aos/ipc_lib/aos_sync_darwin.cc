@@ -64,6 +64,67 @@ bool IsValidAddress(void *addr, size_t size) {
 
 void RobustListCleanerWake(aos_futex *futex) { sys_futex_wake(futex, 1); }
 
+namespace {
+
+// The os_sync calls find a waiter one of two ways.  With the SHARED flags, it
+// is by the VM object holding its page and the offset into it, which is what
+// lets a wake in one process find a waiter in another.  Without them, it is by
+// process and address, the way Linux finds waiters on private memory.
+//
+// Private memory can't use the SHARED flags.  fork() makes its pages
+// copy-on-write, and the first write to a page while the child still has it
+// moves the parent's page to a new object.  A thread which was already waiting
+// stays filed under the old object, so no wake finds it, even after the child
+// execs or exits.
+
+// Whether addr is in memory which a fork()ed child shares rather than copies:
+// anything mapped MAP_SHARED, or which minherit() set to VM_INHERIT_SHARE.
+bool IsSharedMemory(const void *addr) {
+  vm_address_t address = reinterpret_cast<vm_address_t>(addr);
+  const vm_address_t target_addr = address;
+  vm_size_t region_size = 0;
+  vm_region_basic_info_data_64_t info;
+  mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
+  mach_port_t object_name;
+  const kern_return_t kr = vm_region_64(
+      mach_task_self(), &address, &region_size, VM_REGION_BASIC_INFO_64,
+      reinterpret_cast<vm_region_info_t>(&info), &info_count, &object_name);
+  // The futex is in memory we can read and write, so it is in a region.  If it
+  // somehow isn't, SHARED is right for any memory but private memory across a
+  // fork().
+  if (kr != KERN_SUCCESS || target_addr < address) {
+    return true;
+  }
+  return info.inheritance == VM_INHERIT_SHARE;
+}
+
+os_sync_wait_on_address_flags_t WaitFlags(const aos_futex *addr) {
+  return IsSharedMemory(addr) ? OS_SYNC_WAIT_ON_ADDRESS_SHARED
+                              : OS_SYNC_WAIT_ON_ADDRESS_NONE;
+}
+
+// Wakes one waiter on addr, or all of them.  Returns 0, or -1 with errno set,
+// like the os_sync calls.
+//
+// Waiters waited with WaitFlags(addr), so this tries the SHARED flags first,
+// for shared memory, and then none if that found nobody.  That is cheaper than
+// IsSharedMemory() on every wake.  Every waiter on an address waits the same
+// way, so once one way finds a waiter, the other has none to find.
+int WakeByAddress(aos_futex *addr, bool all) {
+  for (const os_sync_wake_by_address_flags_t flags :
+       {OS_SYNC_WAKE_BY_ADDRESS_SHARED, OS_SYNC_WAKE_BY_ADDRESS_NONE}) {
+    const int ret =
+        all ? os_sync_wake_by_address_all(addr, sizeof(*addr), flags)
+            : os_sync_wake_by_address_any(addr, sizeof(*addr), flags);
+    if (ret == 0 || errno != ENOENT) {
+      return ret;
+    }
+  }
+  return -1;
+}
+
+}  // namespace
+
 // macOS mutexes are always the futex word, so its backend is exactly the
 // portable one.
 int mutex_do_get(aos_mutex *m, bool signals_fail, uint32_t tid) {
@@ -98,11 +159,11 @@ int wait_on_address(aos_futex *addr1, int val1,
       return -ETIMEDOUT;
     }
     ret = os_sync_wait_on_address_with_timeout(
-        addr1, val1, sizeof(*addr1), OS_SYNC_WAIT_ON_ADDRESS_SHARED,
+        addr1, val1, sizeof(*addr1), WaitFlags(addr1),
         OS_CLOCK_MACH_ABSOLUTE_TIME, static_cast<uint64_t>(timeout_ns));
   } else {
-    ret = os_sync_wait_on_address(addr1, val1, sizeof(*addr1),
-                                  OS_SYNC_WAIT_ON_ADDRESS_SHARED);
+    ret =
+        os_sync_wait_on_address(addr1, val1, sizeof(*addr1), WaitFlags(addr1));
   }
 
   // Per <os/os_sync_wait_on_address.h>, any non-negative return indicates
@@ -136,14 +197,7 @@ int wait_on_address(aos_futex *addr1, int val1,
 // approximate "success" as 1 -- enough to let callers distinguish
 // "woke at least one" from "woke none" from "error".
 int sys_futex_wake(aos_futex *addr1, int val1) {
-  int ret;
-  if (val1 == 1) {
-    ret = os_sync_wake_by_address_any(addr1, sizeof(*addr1),
-                                      OS_SYNC_WAKE_BY_ADDRESS_SHARED);
-  } else {
-    ret = os_sync_wake_by_address_all(addr1, sizeof(*addr1),
-                                      OS_SYNC_WAKE_BY_ADDRESS_SHARED);
-  }
+  const int ret = WakeByAddress(addr1, val1 != 1);
   if (ret == 0) {
     return 1;
   }
@@ -159,8 +213,7 @@ int sys_futex_unlock_pi(aos_futex *addr1) {
   // Also clear the lock value because mutex_unlock expects us to do it if it
   // called us.
   std::atomic_ref<uint32_t>(*addr1).store(0, std::memory_order_release);
-  const int ret = os_sync_wake_by_address_any(addr1, sizeof(*addr1),
-                                              OS_SYNC_WAKE_BY_ADDRESS_SHARED);
+  const int ret = WakeByAddress(addr1, false);
   if (ret == 0 || errno == ENOENT) {
     // Success, or there were simply no waiters to wake (which is normal when
     // the last unlock races with an interrupted waiter). Match Linux
