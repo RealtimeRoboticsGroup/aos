@@ -14,6 +14,7 @@
 #include "aos/events/event_loop.h"
 #include "aos/flatbuffers.h"
 #include "aos/init.h"
+#include "aos/ipc_lib/memory_mapped_queue.h"
 #include "aos/starter/starterd_lib.h"
 #include "aos/util/file.h"
 
@@ -26,7 +27,8 @@ ABSL_FLAG(std::string, version_string, "",
 
 ABSL_DECLARE_FLAG(std::string, shm_base);
 ABSL_FLAG(bool, purge_shm_base, false,
-          "If true, delete everything in --shm_base before starting.");
+          "If true, delete everything in --shm_base, and the queue of every "
+          "channel in --config, before starting.");
 
 int main(int argc, char **argv) {
   aos::InitGoogle(&argc, &argv);
@@ -41,6 +43,10 @@ int main(int argc, char **argv) {
     if (config_msg->has_shm_hugepage_base()) {
       aos::util::UnlinkRecursive(config_msg->shm_hugepage_base()->str());
     }
+    // On macOS, queues under /dev/shm/ aren't files, so deleting the
+    // directory doesn't find them.  Delete them by name instead.  That misses
+    // channels which aren't in this config, which stay until a reboot.
+    aos::ipc_lib::UnlinkQueues(absl::GetFlag(FLAGS_shm_base), config_msg);
   }
 
   // Runs as root here, before the --user switch below drops privileges.
