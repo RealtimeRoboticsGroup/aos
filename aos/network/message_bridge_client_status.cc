@@ -7,6 +7,7 @@
 #include "absl/log/absl_check.h"
 
 #include "aos/events/event_loop.h"
+#include "aos/flatbuffers.h"
 #include "aos/macros.h"
 #include "aos/network/message_bridge_client_generated.h"
 
@@ -65,6 +66,7 @@ MessageBridgeClientStatus::MessageBridgeClientStatus(aos::EventLoop *event_loop)
       statistics_.message().connections()->size());
   filters_.resize(statistics_.message().connections()->size());
   uuids_.resize(statistics_.message().connections()->size(), UUID::Zero());
+  associations_.resize(statistics_.message().connections()->size());
 
   statistics_timer_ = event_loop_->AddTimer([this]() { SendStatistics(); });
   statistics_timer_->set_name("statistics");
@@ -85,10 +87,13 @@ void MessageBridgeClientStatus::Disconnect(int client_index) {
   connection->mutate_monotonic_offset(0);
 
   uuids_[client_index] = UUID::Zero();
+  associations_[client_index].reset();
 }
 
-void MessageBridgeClientStatus::Connect(int client_index) {
+void MessageBridgeClientStatus::Connect(
+    int client_index, std::optional<SctpAssociation> association) {
   ClientConnection *connection = GetClientConnection(client_index);
+  associations_[client_index] = association;
 
   connection->mutate_state(State::CONNECTED);
   connection->mutate_connected_since_time(
@@ -103,6 +108,7 @@ void MessageBridgeClientStatus::SendStatistics() {
   // Copy from statistics_ and drop monotonic_offset if it isn't populated yet.
   // There doesn't exist a good way to drop fields otherwise.
   aos::Sender<ClientStatistics>::Builder builder = sender_.MakeBuilder();
+  flatbuffers::FlatBufferBuilder *fbb = builder.fbb();
   client_connection_offsets_.clear();
 
   for (size_t client_index = 0;
@@ -111,19 +117,24 @@ void MessageBridgeClientStatus::SendStatistics() {
     const ClientConnection *connection =
         statistics_.message().connections()->Get(client_index);
     flatbuffers::Offset<flatbuffers::String> node_name_offset =
-        builder.fbb()->CreateString(connection->node()->name()->string_view());
-    Node::Builder node_builder = builder.MakeBuilder<Node>();
+        fbb->CreateString(connection->node()->name()->string_view());
+    Node::Builder node_builder(*fbb);
     node_builder.add_name(node_name_offset);
     flatbuffers::Offset<Node> node_offset = node_builder.Finish();
 
     flatbuffers::Offset<flatbuffers::String> uuid_offset = 0;
 
     if (uuids_[client_index] != UUID::Zero()) {
-      uuid_offset = uuids_[client_index].PackString(builder.fbb());
+      uuid_offset = uuids_[client_index].PackString(fbb);
     }
 
-    ClientConnection::Builder client_connection_builder =
-        builder.MakeBuilder<ClientConnection>();
+    flatbuffers::Offset<SctpAssociationStatistics> sctp_offset;
+    if (associations_[client_index].has_value()) {
+      sctp_offset = PackSctpAssociationStatistics(
+          fbb, associations_[client_index].value());
+    }
+
+    ClientConnection::Builder client_connection_builder(*fbb);
 
     client_connection_builder.add_node(node_offset);
     client_connection_builder.add_state(connection->state());
@@ -156,6 +167,10 @@ void MessageBridgeClientStatus::SendStatistics() {
       client_connection_builder.add_boot_uuid(uuid_offset);
     }
 
+    if (!sctp_offset.IsNull()) {
+      client_connection_builder.add_sctp(sctp_offset);
+    }
+
     // Strip out the monotonic offset if it isn't populated.
     TimestampFilter *filter = &filters_[client_connection_offsets_.size()];
     if (filter->has_sample()) {
@@ -171,14 +186,28 @@ void MessageBridgeClientStatus::SendStatistics() {
 
   flatbuffers::Offset<
       flatbuffers::Vector<flatbuffers::Offset<ClientConnection>>>
-      client_connections_offset =
-          builder.fbb()->CreateVector(client_connection_offsets_);
+      client_connections_offset = fbb->CreateVector(client_connection_offsets_);
 
-  ClientStatistics::Builder client_statistics_builder =
-      builder.MakeBuilder<ClientStatistics>();
+  ClientStatistics::Builder client_statistics_builder(*fbb);
   client_statistics_builder.add_connections(client_connections_offset);
 
   builder.CheckOk(builder.Send(client_statistics_builder.Finish()));
+}
+
+size_t MessageBridgeClientStatus::MaxStatisticsSize() const {
+  // Every connection up, with every field present.
+  ClientStatisticsT statistics;
+  for (const ClientConnection *connection :
+       *statistics_.message().connections()) {
+    std::unique_ptr<ClientConnectionT> client_connection =
+        std::make_unique<ClientConnectionT>();
+    client_connection->node = std::make_unique<NodeT>();
+    client_connection->node->name = connection->node()->name()->str();
+    client_connection->boot_uuid = UUID::Zero().ToString();
+    client_connection->sctp = std::make_unique<SctpAssociationStatisticsT>();
+    statistics.connections.emplace_back(std::move(client_connection));
+  }
+  return MaxPackedSize(statistics);
 }
 
 int MessageBridgeClientStatus::FindClientIndex(std::string_view node_name) {

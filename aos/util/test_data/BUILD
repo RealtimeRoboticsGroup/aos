@@ -18,6 +18,7 @@ load("//aos:config.bzl", "aos_config")
         "valid_multinode_config",
         "valid_singlenode_config",
         "multinode_no_statistics",
+        "multinode_small_statistics",
         "multinode_timestamp_typo",
         "multinode_extraneous_timestamp",
         "multinode_invalid_timestamp_logger_list",

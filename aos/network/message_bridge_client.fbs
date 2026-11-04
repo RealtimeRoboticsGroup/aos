@@ -38,6 +38,9 @@ table ClientConnection {
 
   // Number of timestamps we have failed to send.
   timestamp_send_failures: uint (id: 9);
+
+  // The SCTP association to the server, while connected.
+  sctp:SctpAssociationStatistics (id: 10);
 }
 
 // Statistics for all clients.

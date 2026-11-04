@@ -30,6 +30,10 @@
 #include "aos/flatbuffers/builder.h"
 #include "aos/flatbuffers/static_vector.h"
 #include "aos/json_to_flatbuffer.h"
+#include "aos/network/message_bridge_client_generated.h"
+#include "aos/network/message_bridge_client_status.h"
+#include "aos/network/message_bridge_server_generated.h"
+#include "aos/network/message_bridge_server_status.h"
 #include "aos/network/remote_message_generated.h"
 #include "aos/network/timestamp_channel.h"
 #include "aos/testing/tmpdir.h"
@@ -212,6 +216,46 @@ void ConfigIsValid(const aos::Configuration *config,
   // it to fail in a slightly more controlled manner.
   ASSERT_EXIT(RunSimulationAndExit(config),
               ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+
+  if (configuration::MultiNode(config)) {
+    // The message bridge statistics grow with the number of connections and
+    // channels, and a message which doesn't fit only fails to send once
+    // everything is connected.
+    aos::SimulatedEventLoopFactory factory(config);
+    for (const aos::Node *node : configuration::GetNodes(config)) {
+      SCOPED_TRACE(node->name()->string_view());
+      const auto check = [&](auto *status, std::string_view type) {
+        const aos::Channel *channel =
+            configuration::GetChannel(config, "/aos", type, "", node);
+        ASSERT_NE(channel, nullptr);
+        EXPECT_LE(status->MaxStatisticsSize(),
+                  static_cast<size_t>(channel->max_size()))
+            << configuration::StrippedChannelToString(channel)
+            << " needs a max_size of at least " << status->MaxStatisticsSize()
+            << " to hold the message bridge statistics for every connection.";
+      };
+      if (configuration::GetChannel(
+              config, "/aos",
+              message_bridge::ServerStatistics::GetFullyQualifiedName(), "",
+              node) != nullptr) {
+        std::unique_ptr<aos::EventLoop> event_loop =
+            factory.MakeEventLoop("message_bridge_server", node);
+        message_bridge::MessageBridgeServerStatus status(event_loop.get());
+        check(&status,
+              message_bridge::ServerStatistics::GetFullyQualifiedName());
+      }
+      if (configuration::GetChannel(
+              config, "/aos",
+              message_bridge::ClientStatistics::GetFullyQualifiedName(), "",
+              node) != nullptr) {
+        std::unique_ptr<aos::EventLoop> event_loop =
+            factory.MakeEventLoop("message_bridge_client", node);
+        message_bridge::MessageBridgeClientStatus status(event_loop.get());
+        check(&status,
+              message_bridge::ClientStatistics::GetFullyQualifiedName());
+      }
+    }
+  }
 
   if (!validation_config->has_logging() || !configuration::MultiNode(config)) {
     return;

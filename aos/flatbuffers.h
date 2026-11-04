@@ -602,6 +602,20 @@ T::NativeTableType UnpackFlatbuffer(const T *fbs) {
   return object;
 }
 
+// Returns the size of object packed with every scalar written, default or not,
+// and with every table given its own vtable.  That's an upper bound on any
+// message with the same strings, vectors and subtables, whichever of their
+// fields are set, because sharing vtables between tables with different fields
+// set is the only way that leaving fields out can make a message bigger.
+template <typename T>
+size_t MaxPackedSize(const T &object) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.DedupVtables(false);
+  fbb.Finish(T::TableType::Pack(fbb, &object));
+  return fbb.GetSize();
+}
+
 }  // namespace aos
 
 #endif  // AOS_FLATBUFFERS_H_

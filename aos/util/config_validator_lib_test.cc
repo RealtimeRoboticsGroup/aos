@@ -71,6 +71,21 @@ TEST(ConfigValidatorTest, FailOnMissingStatisticsChannels) {
       "Statistics");
 }
 
+// Checks that the validator fails if a message bridge statistics channel is too
+// small for the statistics of every connection.
+TEST(ConfigValidatorTest, FailOnSmallStatisticsChannel) {
+  EXPECT_NONFATAL_FAILURE(
+      {
+        const FlatbufferDetachedBuffer<Configuration> config =
+            configuration::ReadConfig(ArtifactPath(
+                "aos/util/test_data/multinode_small_statistics.json"));
+        const FlatbufferDetachedBuffer<ConfigValidatorConfig> validator_config =
+            JsonToFlatbuffer<ConfigValidatorConfig>("{}");
+        ConfigIsValid(&config.message(), &validator_config.message());
+      },
+      "needs a max_size of at least");
+}
+
 // Checks that the validator fails if a timestamp channel has a typo and so
 // doesn't exist.
 TEST(ConfigValidatorTest, FailOnTimestampTypo) {

@@ -92,6 +92,7 @@ flatbuffer_ts_library(
         "aos/message-bridge/server-connection.ts",
         "aos/message-bridge/server-statistics.ts",
         "aos/message-bridge/server-channel-statistics.ts",
+        "aos/message-bridge/sctp-association-statistics.ts",
         "aos/message-bridge/state.ts",
         "aos/node.ts",
     ],
@@ -145,6 +146,7 @@ flatbuffer_ts_library(
         "aos/message-bridge/server-connection.ts",
         "aos/message-bridge/server-statistics.ts",
         "aos/message-bridge/server-channel-statistics.ts",
+        "aos/message-bridge/sctp-association-statistics.ts",
         "aos/message-bridge/state.ts",
         "aos/message-bridge.ts",
         "aos/node.ts",
@@ -310,6 +312,20 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "sctp_statistics",
+    srcs = [
+        "sctp_statistics.cc",
+    ],
+    hdrs = [
+        "sctp_statistics.h",
+    ],
+    deps = [
+        ":message_bridge_server_fbs",
+        "@com_google_absl//absl/log:absl_log",
+    ],
+)
+
 cc_test(
     name = "sctp_test",
     srcs = [
@@ -390,6 +406,7 @@ cc_library(
     deps = [
         ":message_bridge_client_fbs",
         ":message_bridge_server_fbs",
+        ":sctp_statistics",
         ":timestamp_fbs",
         ":timestamp_filter",
         "//aos:flatbuffer_merge",
@@ -435,6 +452,7 @@ cc_library(
         ":sctp_config_request_fbs",
         ":sctp_lib",
         ":sctp_server",
+        ":sctp_statistics",
         ":timestamp_channel",
         ":timestamp_fbs",
         "//aos:ftrace",
@@ -487,6 +505,7 @@ cc_library(
     deps = [
         ":message_bridge_client_fbs",
         ":message_bridge_server_fbs",
+        ":sctp_statistics",
         ":timestamp_filter",
         "//aos:flatbuffers",
         "//aos:macros",
@@ -516,6 +535,7 @@ cc_library(
         ":sctp_config_fbs",
         ":sctp_config_request_fbs",
         ":sctp_error",
+        ":sctp_statistics",
         ":timestamp_fbs",
         "//aos:ftrace",
         "//aos/containers:ring_buffer",
@@ -801,6 +821,7 @@ cc_test(
         ":message_bridge_client_lib",
         ":message_bridge_server_lib",
         ":message_bridge_test_lib",
+        ":sctp_statistics",
         "//aos:json_to_flatbuffer",
         "//aos:sha256",
         "//aos/events:shm_event_loop",
@@ -810,6 +831,7 @@ cc_test(
         "//aos/testing/ping_pong:ping_fbs",
         "//aos/testing/ping_pong:pong_fbs",
         "//aos/util:application_name",
+        "@com_google_absl//absl/flags:reflection",
     ],
 )
 

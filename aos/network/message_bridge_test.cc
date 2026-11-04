@@ -12,6 +12,7 @@
 #include "aos/network/message_bridge_protocol.h"
 #include "aos/network/message_bridge_server_lib.h"
 #include "aos/network/message_bridge_test_lib.h"
+#include "aos/network/sctp_statistics.h"
 #include "aos/network/team_number.h"
 #include "aos/sha256.h"
 #include "aos/testing/path.h"
@@ -26,6 +27,17 @@ namespace aos::message_bridge::testing {
 // us to run the "real" message bridge. This requires extra threading and timing
 // coordination to make happen, which is the reason for some of the extra
 // complexity in these tests.
+
+// Checks that the SCTP statistics of a connected association look sane.  The
+// first sample can come right after the handshake, before any data has been
+// received, so packets_received is checked over the whole test instead.
+void ExpectPlausibleSctpStatistics(const SctpAssociationStatistics *sctp) {
+  EXPECT_GT(sctp->peer_receive_window_bytes(), 0u)
+      << aos::FlatbufferToJson(sctp);
+  EXPECT_GT(sctp->retransmission_timeout_ms(), 0u)
+      << aos::FlatbufferToJson(sctp);
+  EXPECT_GT(sctp->packets_sent(), 0u) << aos::FlatbufferToJson(sctp);
+}
 
 // Test that we can send a ping message over sctp and receive it.
 TEST_P(MessageBridgeParameterizedTest, PingPong) {
@@ -121,9 +133,12 @@ TEST_P(MessageBridgeParameterizedTest, PingPong) {
   // Wait until we are connected, then send.
   int ping_count = 0;
   int pi1_server_statistics_count = 0;
+  int pi1_server_sctp_count = 0;
+  uint32_t pi1_server_sctp_packets_received = 0;
   ping_event_loop.MakeWatcher(
       "/pi1/aos",
       [this, &ping_count, &ping_sender, &pi1_server_statistics_count,
+       &pi1_server_sctp_count, &pi1_server_sctp_packets_received,
        &long_data](const ServerStatistics &stats) {
         ABSL_VLOG(1) << "/pi1/aos ServerStatistics "
                      << FlatbufferToJson(&stats);
@@ -151,10 +166,17 @@ TEST_P(MessageBridgeParameterizedTest, PingPong) {
               EXPECT_LT(monotonic_clock::time_point(chrono::nanoseconds(
                             connection->connected_since_time())),
                         monotonic_clock::now());
+              if (connection->has_sctp()) {
+                ExpectPlausibleSctpStatistics(connection->sctp());
+                pi1_server_sctp_packets_received =
+                    connection->sctp()->packets_received();
+                ++pi1_server_sctp_count;
+              }
               connected = true;
             } else {
               EXPECT_FALSE(connection->has_connection_count());
               EXPECT_FALSE(connection->has_connected_since_time());
+              EXPECT_FALSE(connection->has_sctp());
             }
           }
         }
@@ -254,10 +276,13 @@ TEST_P(MessageBridgeParameterizedTest, PingPong) {
 
   int pi2_client_statistics_count = 0;
   int pi2_connected_client_statistics_count = 0;
+  int pi2_client_sctp_count = 0;
+  uint32_t pi2_client_sctp_packets_received = 0;
   pong_event_loop.MakeWatcher(
       "/pi2/aos",
-      [&pi2_client_statistics_count,
-       &pi2_connected_client_statistics_count](const ClientStatistics &stats) {
+      [&pi2_client_statistics_count, &pi2_connected_client_statistics_count,
+       &pi2_client_sctp_count,
+       &pi2_client_sctp_packets_received](const ClientStatistics &stats) {
         ABSL_VLOG(1) << "/pi2/aos ClientStatistics "
                      << FlatbufferToJson(&stats);
 
@@ -279,8 +304,15 @@ TEST_P(MessageBridgeParameterizedTest, PingPong) {
             if (pi2_connected_client_statistics_count > 0) {
               EXPECT_TRUE(connection->has_boot_uuid());
             }
+            if (connection->has_sctp()) {
+              ExpectPlausibleSctpStatistics(connection->sctp());
+              pi2_client_sctp_packets_received =
+                  connection->sctp()->packets_received();
+              ++pi2_client_sctp_count;
+            }
             ++pi2_connected_client_statistics_count;
           } else {
+            EXPECT_FALSE(connection->has_sctp());
             if (pi2_connected_client_statistics_count == 0) {
               EXPECT_FALSE(connection->has_connection_count())
                   << aos::FlatbufferToJson(&stats);
@@ -484,6 +516,13 @@ TEST_P(MessageBridgeParameterizedTest, PingPong) {
   EXPECT_GE(pi2_server_statistics_count, 2);
   EXPECT_GE(pi1_client_statistics_count, 2);
   EXPECT_GE(pi2_client_statistics_count, 2);
+
+  // The SCTP statistics should show up in the server statistics (once a
+  // second) and the client statistics (10 times a second) while connected.
+  EXPECT_GE(pi1_server_sctp_count, 2);
+  EXPECT_GE(pi2_client_sctp_count, 10);
+  EXPECT_GT(pi1_server_sctp_packets_received, 0u);
+  EXPECT_GT(pi2_client_sctp_packets_received, 0u);
 
   // Confirm we got timestamps back!
   EXPECT_TRUE(message_header_fetcher1.Fetch());

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <string_view>
+#include <vector>
 
 #include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
@@ -264,7 +265,8 @@ void SctpClientConnection::NodeConnected(sctp_assoc_t assoc_id) {
   client_.SetPriorityScheduler(assoc_id);
   client_.SetAssociationId(assoc_id);
 
-  client_status_->Connect(client_index_);
+  client_status_->Connect(
+      client_index_, SctpAssociation{.fd = client_.fd(), .assoc_id = assoc_id});
 }
 
 void SctpClientConnection::NodeDisconnected() {

@@ -17,6 +17,41 @@ table ServerChannelStatistics {
   retry_count:uint (id: 3);
 }
 
+// What the kernel knows about an SCTP association, sampled when the statistics
+// message is sent.  Counters are totals since the association was established,
+// so they restart when it reconnects.
+table SctpAssociationStatistics {
+  // Receive window the peer last advertised.  Staying at 0 means the peer
+  // isn't reading its socket, or has data stuck in its kernel.
+  peer_receive_window_bytes:uint (id: 0);
+  // Data chunks sent and not yet acknowledged.
+  unacknowledged_chunks:uint (id: 1);
+  // Data chunks queued and not yet sent.
+  unsent_chunks:uint (id: 2);
+  // Congestion window on the primary path: how much may be in flight.
+  congestion_window_bytes:uint (id: 3);
+  // Smoothed round trip time and retransmission timeout on the primary path
+  // (the kernel tracks them in jiffies).
+  smoothed_round_trip_time_ms:uint (id: 4);
+  retransmission_timeout_ms:uint (id: 5);
+  // Largest retransmission timeout used since the previous statistics message.
+  max_retransmission_timeout_ms:uint (id: 6);
+  // Data chunks retransmitted.  Climbing means loss on the way to the peer.
+  retransmitted_chunks:uint (id: 7);
+  // Gap ack blocks in the SACKs received: loss or reordering on the way to the
+  // peer.
+  gap_ack_blocks_received:uint (id: 8);
+  // Data chunks dropped because their TSN was too far ahead of a gap to track.
+  // Ordinary reordering doesn't count.
+  too_far_ahead_chunks_dropped:uint (id: 9);
+  // Data chunks received more than once: retransmissions of chunks that had
+  // arrived after all.
+  duplicate_chunks_received:uint (id: 10);
+  // SCTP packets sent and received.
+  packets_sent:uint (id: 11);
+  packets_received:uint (id: 12);
+}
+
 // State of the connection.
 enum State: ubyte {
   CONNECTED,
@@ -68,6 +103,9 @@ table ServerConnection {
   // Total number of retries attempted on all channels. Typically due to kernel
   // send buffers filling up.
   retry_count:uint (id: 11);
+
+  // The SCTP association to the client, while connected.
+  sctp:SctpAssociationStatistics (id: 12);
 }
 
 // Statistics for all connections to all the clients.

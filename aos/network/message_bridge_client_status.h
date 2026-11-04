@@ -1,11 +1,13 @@
 #ifndef AOS_NETWORK_MESSAGE_BRIDGE_CLIENT_STATUS_H_
 #define AOS_NETWORK_MESSAGE_BRIDGE_CLIENT_STATUS_H_
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
 #include "aos/events/event_loop.h"
 #include "aos/network/message_bridge_client_generated.h"
+#include "aos/network/sctp_statistics.h"
 #include "aos/network/timestamp_filter.h"
 
 namespace aos::message_bridge {
@@ -49,8 +51,10 @@ class MessageBridgeClientStatus {
 
   // Disconnects the client.
   void Disconnect(int client_index);
-  // Connects the client.
-  void Connect(int client_index);
+  // Connects the client.  The statistics include what the kernel knows about
+  // the association, if there is one (there isn't in simulation).
+  void Connect(int client_index,
+               std::optional<SctpAssociation> association = std::nullopt);
 
   // Disables sending out any statistics messages.
   // If destroy_sender is set, will clear the ClientStatistics Sender.
@@ -59,6 +63,9 @@ class MessageBridgeClientStatus {
   void DisableStatistics(bool destroy_sender);
   // Enables sending out any statistics messages.
   void EnableStatistics();
+
+  // Returns an upper bound on the size of any statistics message this sends.
+  size_t MaxStatisticsSize() const;
 
  private:
   // Sends out the statistics that are continually updated by the
@@ -85,6 +92,9 @@ class MessageBridgeClientStatus {
 
   // If true, send out the messages.
   bool send_ = true;
+
+  // The association each client is connected on, by client index.
+  std::vector<std::optional<SctpAssociation>> associations_;
 };
 
 }  // namespace aos::message_bridge

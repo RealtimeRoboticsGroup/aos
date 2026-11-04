@@ -83,14 +83,14 @@ struct LoggerState {
 };
 
 constexpr std::string_view kCombinedConfigSha1() {
-  return "925f0b67a0cb0055de3462e89aa4684650ed2a8bab1e332c42bb5a396e0cd90a";
+  return "9ea50398a5afc69bbf20dbeb8f3d69e2be441ac742ed667be5672164c38e14f9";
 }
 constexpr std::string_view kSplitConfigSha1() {
-  return "fd6ae652930142d9a6e2e0d5e9f1848d783f6a97cc647ef115fbe198eabb273f";
+  return "0dcd5077809a532b3559706c4d4887c7a68035d79311d43540313fd4148c390d";
 }
 
 constexpr std::string_view kReloggedSplitConfigSha1() {
-  return "1f39702cab165859fde473e92a88c39d6f369b168e38568adf1b5e30465b30ea";
+  return "8d21d701eeb4557d1728f2fa807ffa3dee18afdd3d6a09bd24c52462dfe1ae18";
 }
 
 LoggerState MakeLoggerState(NodeEventLoopFactory *node,

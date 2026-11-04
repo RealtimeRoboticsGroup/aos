@@ -17,6 +17,7 @@
 #include "aos/network/remote_message_generated.h"
 #include "aos/network/sctp_config_generated.h"
 #include "aos/network/sctp_server.h"
+#include "aos/network/sctp_statistics.h"
 #include "aos/network/timestamp_channel.h"
 
 // The casts required to read datastructures from sockets trip - Wcast - align.
@@ -435,7 +436,9 @@ int ChannelState::NodeConnected(const Node *node, sctp_assoc_t assoc_id,
       }
       peer.sac_assoc_id = assoc_id;
       peer.stream = stream;
-      peer.server_status->Connect(peer.node_index, monotonic_now);
+      peer.server_status->Connect(
+          peer.node_index, monotonic_now,
+          SctpAssociation{.fd = server_->fd(), .assoc_id = assoc_id});
 
       if (!server_->SetStreamPriority(assoc_id, stream,
                                       peer.connection->priority())) {
