@@ -82,6 +82,11 @@ void UnlinkQueues(std::string_view shm_base, const Configuration *config) {
   }
   for (const Channel *channel : *config->channels()) {
     UnlinkShm(ShmPath(shm_base, channel));
+    // A queue backed by huge pages is a file under shm_hugepage_base, and the
+    // path under shm_base is only a symlink to it.
+    if (config->has_shm_hugepage_base()) {
+      UnlinkShm(ShmPath(config->shm_hugepage_base()->string_view(), channel));
+    }
   }
 }
 
