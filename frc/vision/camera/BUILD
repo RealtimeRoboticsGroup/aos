@@ -115,8 +115,8 @@ cc_library(
     srcs = ["nvjpeg_decoder_lib.cc"],
     hdrs = ["nvjpeg_decoder_lib.h"],
     # Selects the hardware-extended jpeglib struct layout matching
-    # libnvjpeg.so's ABI; must only be set for TUs including the sysroot's
-    # libjpeg-8b headers.
+    # libnvmm_jpeg.so's ABI; must only be set for TUs including the sysroot's
+    # libjpeg-9f headers.
     local_defines = ["TEGRA_ACCELERATE"],
     target_compatible_with = [
         "@platforms//cpu:arm64",

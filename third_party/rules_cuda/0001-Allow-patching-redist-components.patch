@@ -1,0 +1,105 @@
+From 129b17cac6e91e5a68bcb092bbc0e98b17bd6e9d Mon Sep 17 00:00:00 2001
+From: Austin Schuh <austin.linux@gmail.com>
+Date: Sun, 29 Nov 2026 02:30:02 -0800
+Subject: [PATCH] Allow patching redist components
+
+cuda_component gets a patches attribute, and redist_json/cuda_redist_json a
+component_patches dict that passes per-component patches through to it.
+
+Signed-off-by: Austin Schuh <austin.linux@gmail.com>
+---
+ cuda/extensions.bzl                 | 5 +++++
+ cuda/private/redist_json_helper.bzl | 2 ++
+ cuda/private/repositories.bzl       | 8 ++++++++
+ cuda/private/template_helper.bzl    | 2 ++
+ 4 files changed, 17 insertions(+)
+
+diff --git a/cuda/extensions.bzl b/cuda/extensions.bzl
+index 4509605..5c66b83 100644
+--- a/cuda/extensions.bzl
++++ b/cuda/extensions.bzl
+@@ -40,6 +40,11 @@ cuda_component_tag = tag_class(attrs = {
+ cuda_redist_json_tag = tag_class(attrs = {
+     "name": attr.string(mandatory = True, doc = "Repo name for the cuda_redist_json"),
+     "components": attr.string_list(doc = "Components to be used. If not specified, all components will be used."),
++    "component_patches": attr.string_list_dict(
++        doc = "Patches to apply to each component, keyed by component name. Patches are labels, " +
++              "applied with -p1 from the component's repository root. Use canonical labels " +
++              "(e.g. \"@@//:fix.patch\"), since they are resolved from rules_cuda.",
++    ),
+     "integrity": attr.string(
+         doc = "Expected checksum in Subresource Integrity format of the file downloaded. " +
+               "This must match the checksum of the file downloaded.",
+diff --git a/cuda/private/redist_json_helper.bzl b/cuda/private/redist_json_helper.bzl
+index 139c0c3..b988a66 100644
+--- a/cuda/private/redist_json_helper.bzl
++++ b/cuda/private/redist_json_helper.bzl
+@@ -96,6 +96,7 @@ def _collect_specs(ctx, attr, platform, redist, the_url):
+     specs = []
+     all_components_on_platform = [k for k, v in FULL_COMPONENT_NAME.items() if v in redist and platform in redist[v]]
+     components = attr.components if attr.components else all_components_on_platform
++    component_patches = getattr(attr, "component_patches", None) or {}
+ 
+     for c in components:
+         c_full = FULL_COMPONENT_NAME[c]
+@@ -113,6 +114,7 @@ def _collect_specs(ctx, attr, platform, redist, the_url):
+             "sha256": payload["sha256"],
+             "strip_prefix": archive_name,
+             "version": redist[c_full]["version"],
++            "patches": component_patches.get(c, []),
+         })
+ 
+     return specs
+diff --git a/cuda/private/repositories.bzl b/cuda/private/repositories.bzl
+index 8fc2f21..a42f257 100644
+--- a/cuda/private/repositories.bzl
++++ b/cuda/private/repositories.bzl
+@@ -403,6 +403,9 @@ def _cuda_component_impl(repository_ctx):
+     _patch_nvcc_profile_post(repository_ctx, patch_nvcc_profile)
+     _patch_nvvm(repository_ctx, component_name)
+ 
++    for patch in repository_ctx.attr.patches:
++        repository_ctx.patch(patch, strip = 1)
++
+     template_helper.generate_build(
+         repository_ctx,
+         libpath = "lib",
+@@ -445,6 +448,10 @@ cuda_component = repository_rule(
+             doc = "Expected checksum in Subresource Integrity format of the file downloaded. " +
+                   "This must match the checksum of the file downloaded.",
+         ),
++        "patches": attr.label_list(
++            doc = "Patches to apply to the extracted component, with -p1 from the repository root " +
++                  "(the archive is extracted into a directory named after the component).",
++        ),
+         "sha256": attr.string(
+             doc = "The expected SHA-256 of the file downloaded. This must match the SHA-256 of the file downloaded.",
+         ),
+@@ -491,6 +498,7 @@ def _cuda_redist_json_impl(repository_ctx):
+ cuda_redist_json = repository_rule(
+     implementation = _cuda_redist_json_impl,
+     attrs = {
++        "component_patches": attr.string_list_dict(mandatory = False),
+         "components": attr.string_list(),
+         "integrity": attr.string(mandatory = False),
+         "sha256": attr.string(mandatory = False),
+diff --git a/cuda/private/template_helper.bzl b/cuda/private/template_helper.bzl
+index ba4bd48..45bd434 100644
+--- a/cuda/private/template_helper.bzl
++++ b/cuda/private/template_helper.bzl
+@@ -155,6 +155,7 @@ def _generate_redist_bzl(repository_ctx, component_specs, redist_version):
+         name = "{repo_name}",
+         component_name = "{component_name}",
+         descriptive_name = "{descriptive_name}",
++        patches = {patches},
+         sha256 = {sha256},
+         strip_prefix = {strip_prefix},
+         urls = {urls},
+@@ -169,6 +170,7 @@ def _generate_redist_bzl(repository_ctx, component_specs, redist_version):
+                 repo_name = repo_name,
+                 component_name = spec["component_name"],
+                 descriptive_name = spec["descriptive_name"],
++                patches = repr(spec["patches"]),
+                 sha256 = repr(spec["sha256"]),
+                 strip_prefix = repr(spec["strip_prefix"]),
+                 urls = repr(spec["urls"]),

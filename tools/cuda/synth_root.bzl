@@ -1,34 +1,16 @@
 """Build a synthetic CUDA toolkit root that mirrors a real CUDA install,
-optionally redirecting the host tools in `bin/` through a wrapper
-script.
+redirecting the tools in `bin/` through a wrapper script.
 
 Clang's CUDA driver hard-codes the layout of `--cuda-path`: include/
 must live next to nvvm/libdevice/ next to bin/ptxas next to
-bin/fatbinary. We can't move any of those around, but we can either:
-
-  * Substitute `bin/ptxas`, `bin/fatbinary`, `bin/nvlink`, and
-    `bin/bin2c` with copies of a wrapper (`wrapper` attr set). This
-    is what the macOS path does so it can intercept every host-tool
-    invocation and bounce it through Rosetta-in-vfkit.
-
-  * Or symlink straight to the real binaries (`wrapper = None`). The
-    Linux path uses this — the only reason we still build a synth
-    root is that the aarch64 CUDA install ships fatbinary under
-    `aarch64-unknown-linux-gnu-fatbinary` and clang demands plain
-    `bin/fatbinary`. One rename symlink is much cheaper than booting
-    a VM.
+bin/fatbinary. We can't move any of those around, but we can substitute
+`bin/ptxas`, `bin/fatbinary`, `bin/nvlink`, and `bin/bin2c` with copies
+of a wrapper. The macOS path does this so it can intercept every tool
+invocation and run it in a vfkit VM.
 """
 
-# Tools we want to intercept. Keys are the basenames clang invokes;
-# values are the matching basename inside the source sysroot's bin/
-# directory (the aarch64 CUDA install bundles `fatbinary` under a
-# target-prefixed name).
-_INTERCEPTED_TOOLS = {
-    "bin2c": "bin2c",
-    "fatbinary": "aarch64-unknown-linux-gnu-fatbinary",
-    "nvlink": "nvlink",
-    "ptxas": "ptxas",
-}
+# Tools we want to intercept, by the basename clang invokes.
+_INTERCEPTED_TOOLS = ["bin2c", "fatbinary", "nvlink", "ptxas"]
 
 def _synth_cuda_root_impl(ctx):
     cuda_root = ctx.attr.cuda_root_subdir
@@ -47,46 +29,22 @@ def _synth_cuda_root_impl(ctx):
 
     wrapper = ctx.file.wrapper
 
-    # When wrapping, every intercepted tool gets a copy of the wrapper
-    # script. When passing through, we need to find the actual real
-    # binary in src_files and symlink to it (with a rename for
-    # fatbinary).
-    real_bin_relpaths = {
-        tool_name: "{}/bin/{}".format(cuda_root, src_name)
-        for tool_name, src_name in _INTERCEPTED_TOOLS.items()
-    }
-    real_bin_files = {}
-    if wrapper == None:
-        for f in ctx.files.src_files:
-            sp = f.short_path
-            for tool_name, rel in real_bin_relpaths.items():
-                if sp.endswith("/" + rel) or sp == rel:
-                    real_bin_files[tool_name] = f
-                    break
-        missing = [t for t in _INTERCEPTED_TOOLS if t not in real_bin_files]
-        if missing:
-            fail("synth_cuda_root: wrapper=None but couldn't find " +
-                 "real binaries for: {}".format(missing))
-
-    for tool_name in _INTERCEPTED_TOOLS.keys():
+    for tool_name in _INTERCEPTED_TOOLS:
         out = declared_outputs["bin/" + tool_name]
-        if wrapper != None:
-            ctx.actions.run_shell(
-                inputs = [wrapper],
-                outputs = [out],
-                command = "cp {src} {dst} && chmod +x {dst}".format(
-                    src = wrapper.path,
-                    dst = out.path,
-                ),
-                mnemonic = "SynthCudaWrapper",
-            )
-        else:
-            ctx.actions.symlink(output = out, target_file = real_bin_files[tool_name])
+        ctx.actions.run_shell(
+            inputs = [wrapper],
+            outputs = [out],
+            command = "cp {src} {dst} && chmod +x {dst}".format(
+                src = wrapper.path,
+                dst = out.path,
+            ),
+            mnemonic = "SynthCudaWrapper",
+        )
         outputs.append(out)
 
     intercepted_paths = {
-        "{}/bin/{}".format(cuda_root, src_name): True
-        for src_name in _INTERCEPTED_TOOLS.values()
+        "{}/bin/{}".format(cuda_root, tool_name): True
+        for tool_name in _INTERCEPTED_TOOLS
     }
     libdevice_rel = "nvvm/libdevice/libdevice.10.bc"
 
@@ -119,12 +77,12 @@ def _synth_cuda_root_impl(ctx):
 
 synth_cuda_root = rule(
     implementation = _synth_cuda_root_impl,
-    doc = "Mirror a CUDA toolkit dir, replacing host-tool binaries with a wrapper.",
+    doc = "Mirror a CUDA toolkit dir, replacing its tools with a wrapper.",
     attrs = {
         "bin2c": attr.output(mandatory = True),
         "cuda_root_subdir": attr.string(
             mandatory = True,
-            doc = "Path under src_files's repo that holds the CUDA root, e.g. `usr/local/cuda-12.6`.",
+            doc = "Path under src_files's repo that holds the CUDA root, e.g. `usr/local/cuda-13.2`.",
         ),
         "fatbinary": attr.output(mandatory = True),
         "libdevice": attr.output(mandatory = True),
@@ -143,9 +101,8 @@ synth_cuda_root = rule(
         ),
         "wrapper": attr.label(
             allow_single_file = True,
-            doc = "The wrapper script copied into bin/{ptxas,fatbinary,nvlink,bin2c}. " +
-                  "If unset, the intercepted bin/ entries become direct symlinks " +
-                  "to the real binaries from src_files.",
+            mandatory = True,
+            doc = "The wrapper script copied into bin/{ptxas,fatbinary,nvlink,bin2c}.",
         ),
     },
 )

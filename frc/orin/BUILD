@@ -41,14 +41,19 @@ cc_library(
     hdrs = [
         "cuda.h",
     ],
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "//tools/platforms/gpu:nvidia",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:cudart",
-        "@com_github_nvidia_cccl//:cccl",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
+        "@cuda//:cub",
+        "@cuda//:libcudacxx",
+        "@cuda//:thrust",
     ],
 )
 
@@ -156,10 +161,12 @@ cuda_library(
         "//frc/vision:vision_fbs",
         "//third_party:cudart",
         "//third_party/apriltag",
-        "@com_github_nvidia_cccl//:cccl",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
+        "@cuda//:cub",
+        "@cuda//:libcudacxx",
+        "@cuda//:thrust",
     ],
 )
 

@@ -7,10 +7,10 @@
 
 // Thin wrapper around the Jetson NVJPG hardware JPEG decoder.
 //
-// Decodes through libnvjpeg.so -- NVIDIA's TEGRA_ACCELERATE build of
-// libjpeg-8b shipped on the Orin image -- in hardware MJPEG stream mode,
-// taking the decoded image from the dmabuf the library hands back (the path
-// NVIDIA's own NvJPEGDecoder::decodeToFd uses).  The engine is reached
+// Decodes through libnvjpeg (libnvmm_jpeg.so) -- NVIDIA's TEGRA_ACCELERATE
+// build of libjpeg-9f shipped on the Orin image -- in hardware MJPEG stream
+// mode, taking the decoded image from the dmabuf the library hands back (the
+// path NVIDIA's own NvJPEGDecoder::decodeToFd uses).  The engine is reached
 // through the tegra-drm render node (/dev/dri/renderD*) and /dev/nvmap on
 // JetPack 6.  There is deliberately no CPU fallback: construction dies if no
 // engine is bound to the tegra-nvjpg driver (or /dev/nvmap is inaccessible),

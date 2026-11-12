@@ -1,0 +1,32 @@
+Drop __host__ from libcu++'s std::string conversion deduction guides
+
+clang 22 only allows __host__ __device__ deduction guides in CUDA, so CCCL
+3.2 (CUDA 13.2) fails to compile with it.  Upstream CCCL dropped the
+annotation; CUDA 13.4's CCCL has the fix.
+
+--- a/cccl/include/cccl/cuda/std/string_view	2026-11-29 02:30:02.000000000 -0800
++++ b/cccl/include/cccl/cuda/std/string_view	2026-11-29 02:30:02.000000000 -0800
+@@ -821,19 +821,19 @@
+ 
+ #if !_CCCL_COMPILER(NVRTC)
+ template <class _CharT, class _Alloc>
+-_CCCL_HOST basic_string_view(::std::basic_string<_CharT, ::std::char_traits<_CharT>, _Alloc>)
++basic_string_view(::std::basic_string<_CharT, ::std::char_traits<_CharT>, _Alloc>)
+   -> basic_string_view<_CharT>;
+ 
+ template <class _CharT, class _Traits, class _Alloc>
+-_CCCL_HOST basic_string_view(::std::basic_string<_CharT, _Traits, _Alloc>) -> basic_string_view<_CharT, _Traits>;
++basic_string_view(::std::basic_string<_CharT, _Traits, _Alloc>) -> basic_string_view<_CharT, _Traits>;
+ #endif // !_CCCL_COMPILER(NVRTC)
+ 
+ #if __cpp_lib_string_view >= 201606L
+ template <class _CharT>
+-_CCCL_HOST basic_string_view(::std::basic_string_view<_CharT>) -> basic_string_view<_CharT>;
++basic_string_view(::std::basic_string_view<_CharT>) -> basic_string_view<_CharT>;
+ 
+ template <class _CharT, class _Traits>
+-_CCCL_HOST basic_string_view(::std::basic_string_view<_CharT, _Traits>) -> basic_string_view<_CharT, _Traits>;
++basic_string_view(::std::basic_string_view<_CharT, _Traits>) -> basic_string_view<_CharT, _Traits>;
+ #endif // __cpp_lib_string_view >= 201606L
+ 
+ // operator <<

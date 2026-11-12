@@ -1,8 +1,8 @@
-// Standalone probe/benchmark for libnvjpeg (NVIDIA's TEGRA_ACCELERATE
-// libjpeg-8b) on the Orin.  Decodes a JPEG file N times through the plain
-// raw-data-out call sequence, reports whether the library engaged the NVJPG
-// engine (cinfo.tegra_acceleration) and the per-frame decode time, and
-// optionally writes the grayscale result as a PGM for pixel-level
+// Standalone probe/benchmark for libnvjpeg (libnvmm_jpeg.so, NVIDIA's
+// TEGRA_ACCELERATE libjpeg-9f) on the Orin.  Decodes a JPEG file N times
+// through the plain raw-data-out call sequence, reports whether the library
+// engaged the NVJPG engine (cinfo.tegra_acceleration) and the per-frame decode
+// time, and optionally writes the grayscale result as a PGM for pixel-level
 // verification.
 //
 // NOTE: this raw-data-out sequence only produces pixels on the FIRST decode
@@ -147,13 +147,15 @@ int main(int argc, char **argv) {
           "tegra_acceleration=%d mjpeg_decode=%d",
           static_cast<int>(cinfo.tegra_acceleration),
           static_cast<int>(cinfo.mjpeg_decode));
-      if (cinfo.jpegTegraMgr != nullptr) {
-        ABSL_LOG(INFO) << "jpegTegraMgr: buff[0]="
-                       << static_cast<void *>(cinfo.jpegTegraMgr->buff[0])
-                       << " pitch[0]=" << cinfo.jpegTegraMgr->pitch[0]
-                       << " mcu_type=" << cinfo.jpegTegraMgr->mcu_type;
+      // libjpeg-9f keeps the Tegra manager behind a void pointer.
+      const jpeg_mgr *mgr = static_cast<const jpeg_mgr *>(cinfo.jpegMgr);
+      if (mgr != nullptr) {
+        ABSL_LOG(INFO) << "jpegMgr: buff[0]="
+                       << static_cast<void *>(mgr->buff[0])
+                       << " pitch[0]=" << mgr->pitch[0]
+                       << " mcu_type=" << mgr->mcu_type;
       } else {
-        ABSL_LOG(INFO) << "jpegTegraMgr: null";
+        ABSL_LOG(INFO) << "jpegMgr: null";
       }
     }
 
