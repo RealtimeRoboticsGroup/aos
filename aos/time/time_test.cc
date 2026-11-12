@@ -17,6 +17,10 @@
 #include "absl/strings/str_format.h"
 #include "gtest/gtest.h"
 
+#ifdef __APPLE__
+#include "aos/time/mach_time.h"
+#endif
+
 namespace aos::time::testing {
 
 namespace chrono = std::chrono;
@@ -296,6 +300,30 @@ TEST(TimeTest, ToStringTimePoints) {
   EXPECT_EQ(ToString(monotonic_clock::min_time), "-9223372036.854775808sec");
 }
 
+#ifdef __APPLE__
+// Verify that a duration converted to Mach ticks is never early, and that
+// ticks survive the round trip.
+TEST(TimeTest, MachTicksConversions) {
+  for (const uint64_t ticks :
+       {0ull, 1ull, 2ull, 3ull, 24000001ull, 123456789012345ull}) {
+    EXPECT_EQ(ticks, DurationToMachTicks(MachTicksToDuration(ticks)));
+  }
+  for (const int64_t nanos : {0ll, 1ll, 41ll, 42ll, 1000000007ll}) {
+    const std::chrono::nanoseconds duration(nanos);
+    EXPECT_GE(MachTicksToDuration(DurationToMachTicks(duration)), duration);
+  }
+  // Saturates instead of wrapping, in both directions.
+  EXPECT_EQ(
+      MachTicksToDuration(DurationToMachTicks(std::chrono::nanoseconds::max())),
+      std::chrono::nanoseconds::max());
+  EXPECT_EQ(MachTicksToDuration(std::numeric_limits<uint64_t>::max()),
+            std::chrono::nanoseconds::max());
+  // A negative duration is already due.
+  EXPECT_EQ(DurationToMachTicks(std::chrono::nanoseconds(-1)), 0u);
+  EXPECT_EQ(DurationToMachTicks(std::chrono::nanoseconds::min()), 0u);
+}
+#endif
+
 }  // namespace aos::time::testing
 
 #ifdef __APPLE__
@@ -527,9 +555,9 @@ TEST(TimeTest, MonotonicClockGranularity) {
 
 #ifdef __APPLE__
 // aos::monotonic_clock::now() has to stay in the Mach absolute timebase.  The
-// Darwin timer path (ToMachTicks() in //aos/events:aio_darwin) converts our
-// time_points into Mach ticks using nothing but the mach_timebase_info ratio
-// and hands them to EVFILT_TIMER with NOTE_MACHTIME | NOTE_ABSOLUTE, and
+// Darwin timer path (DurationToMachTicks() in aos/time/mach_time.h) converts
+// our time_points into Mach ticks using nothing but the mach_timebase_info
+// ratio and hands them to EVFILT_TIMER with NOTE_MACHTIME | NOTE_ABSOLUTE, and
 // sleep_until() does the same for
 // mach_wait_until().  If now() ever moves to a clock on a different epoch,
 // every one of those deadlines silently skews.
