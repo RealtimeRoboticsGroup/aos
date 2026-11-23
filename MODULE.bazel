@@ -584,7 +584,16 @@ use_repo(cypress, "cypress_toolchains")
 
 register_toolchains("@cypress_toolchains//:all")
 
-bazel_dep(name = "toolchains_llvm", version = "1.11.1", dev_dependency = True)
+bazel_dep(name = "toolchains_llvm", version = "1.13.0", dev_dependency = True)
+
+# Past 1.13.0 for "Resolve module map paths from the execroot" (#958), without
+# which gRPC fails layering_check when a Mac builds it for Linux.
+archive_override(
+    module_name = "toolchains_llvm",
+    integrity = "sha256-NuGCdzB8WHhbFiU5gG0V9v2FKqr9RVyK1keY9XAMPzY=",
+    strip_prefix = "toolchains_llvm-45be507183cf0555c856d0d9177d1a12febb7e0d",
+    urls = ["https://github.com/bazel-contrib/toolchains_llvm/archive/45be507183cf0555c856d0d9177d1a12febb7e0d.tar.gz"],
+)
 
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm", dev_dependency = True)
 
