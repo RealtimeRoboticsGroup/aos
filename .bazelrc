@@ -25,6 +25,11 @@ build --strip=never
 
 build --noincompatible_disable_nocopts
 
+# Rust mangles its allocator shim symbols with a hash specific to each rustc,
+# which a C allocator library can't define.  Take them from an empty Rust
+# staticlib instead, so C++ binaries that link Rust resolve them.
+build --@rules_rust//rust/settings:experimental_use_allocator_libraries_with_mangled_symbols=true
+
 # Use the malloc we want.
 build --custom_malloc=//tools/cpp:malloc
 

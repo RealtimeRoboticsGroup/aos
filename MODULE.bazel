@@ -330,8 +330,8 @@ rust.toolchain(
         "armv7-unknown-linux-gnueabihf",
         "aarch64-unknown-linux-gnu",
     ],
-    rustfmt_version = "1.85.0",
-    versions = ["1.85.0"],
+    rustfmt_version = "1.100.1",
+    versions = ["1.100.1"],
 )
 use_repo(rust, "rust_toolchains")
 
@@ -340,8 +340,8 @@ register_toolchains("@rust_toolchains//:all")
 rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
 rust_host_tools.host_tools(
     name = "aos_rust_host_tools",
-    rustfmt_version = "1.85.0",
-    version = "1.85.0",
+    rustfmt_version = "1.100.1",
+    version = "1.100.1",
 )
 use_repo(rust_host_tools, "aos_rust_host_tools")
 

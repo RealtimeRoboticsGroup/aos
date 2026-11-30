@@ -74,7 +74,7 @@ impl<'config> SimulatedEventLoopFactory<'config> {
     /// Creates an [`EventLoopRuntime`] wrapper which also owns its underlying [`CppEventLoop`].
     ///
     /// All setup must be performed with `fun`, which is called before this function returns. `fun`
-    /// may create further objects to use in async functions via [`EventLoop.spawn`] etc, but it is
+    /// may create further objects to use in async functions via [`EventLoopRuntime::spawn`] etc, but it is
     /// the only place to set things up before the EventLoop is run.
     ///
     /// `node_name` names the node to run on, or is `""` for a single node configuration.
