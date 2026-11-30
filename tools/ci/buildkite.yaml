@@ -63,7 +63,7 @@ steps:
 
   - label: "roborio"
     commands:
-      - tools/bazel shutdown; tools/bazel ${STARTUP} --output_base=../common_output_base build ${COMMON} --remote_download_outputs=minimal --config=roborio ${ROBORIO_TARGETS} -- -@com_google_absl//absl/numeric:bits_test
+      - tools/bazel shutdown; tools/bazel ${STARTUP} --output_base=../common_output_base build ${COMMON} --remote_download_outputs=minimal --config=roborio ${ROBORIO_TARGETS} -- -@com_google_absl//absl/numeric:bits_test -@ceres-solver//:invert_psd_matrix_benchmark
     retry:
       automatic:
         - exit_status: -1  # Connection to the Agent was lost
