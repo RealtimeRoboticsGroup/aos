@@ -20,6 +20,10 @@ build:linux --host_platform=//tools/platforms:linux_x86
 # macOS ARM64 (Apple Silicon) platform configuration
 build:macos --host_platform=//tools/platforms:darwin_arm64
 
+# Build optimized by default.  The code we run is optimized, and libstdc++ 15
+# enables assertions otherwise, which CUDA device code can't link.
+build --compilation_mode=opt
+
 # Always include debug information in the non-.stripped binaries.
 build --strip=never
 
