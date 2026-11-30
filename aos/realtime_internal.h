@@ -27,6 +27,12 @@ void SetSoftRLimit(
 bool GetIsRealtime();
 void SetIsRealtime(bool realtime);
 
+#ifndef __linux__
+// Drops the scheduler this thread pretends to be on back to SCHED_OTHER, for
+// the fatal path.  Async-signal-safe.
+void FatalUnsetFakeRealtimePriority();
+#endif
+
 // Exposed to platform specific files so they can set it to false on failure.
 extern bool has_malloc_hook;
 
