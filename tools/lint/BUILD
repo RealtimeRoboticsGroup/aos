@@ -108,41 +108,11 @@ sh_binary(
     ],
 )
 
-sh_binary(
-    name = "update_go_repos",
-    srcs = ["update_go_repos.sh"],
-    data = ["//tools/gazelle"],
-    deps = [
-        "@bazel_tools//tools/bash/runfiles",
-    ],
-)
-
-sh_binary(
-    name = "clean_up_go_mirrors",
-    srcs = ["clean_up_go_mirrors.sh"],
-    data = ["//tools/go:mirror_go_repos"],
-    deps = [
-        "@bazel_tools//tools/bash/runfiles",
-    ],
-)
-
-sh_binary(
-    name = "tweak_gazelle_go_deps",
-    srcs = ["tweak_gazelle_go_deps.sh"],
-    data = ["//tools/go:tweak_gazelle_go_deps"],
-    deps = [
-        "@bazel_tools//tools/bash/runfiles",
-    ],
-)
-
 multirun(
     name = "run-ci",
     commands = [
         ":format.check",
         ":go_mod_tidy",
-        ":update_go_repos",
-        ":tweak_gazelle_go_deps",
-        ":clean_up_go_mirrors",
     ],
     target_compatible_with = ["//tools/platforms/go:has_support"],
     visibility = ["//visibility:public"],

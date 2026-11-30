@@ -19,8 +19,8 @@ def aos_repo_name():
     """
 
     # Use an arbitrary target for our label
-    # In Bzlmod, labels start with @@. In WORKSPACE, they start with @.
-    # The runfiles directory for the main repo is _main in Bzlmod.
+    # Labels in the main repo start with @@//, and its runfiles directory is
+    # _main.
     if str(Label("//:fake_target")).startswith("@@//"):
         return "_main"
 

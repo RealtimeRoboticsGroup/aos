@@ -1,52 +1,11 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@io_bazel_rules_go//go:def.bzl", "go_sdk", "go_toolchain")
-load("//tools/python:defs.bzl", "py_binary", "py_library")
-
-py_library(
-    name = "mirror_lib",
-    srcs = [
-        "mirror_lib.py",
-    ],
-    data = [
-        "@buildifier_prebuilt//:buildifier",
-    ],
-    deps = [
-        "@rules_python//python/runfiles",
-    ],
-)
-
-py_binary(
-    name = "tweak_gazelle_go_deps",
-    srcs = [
-        "tweak_gazelle_go_deps.py",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":mirror_lib",
-    ],
-)
-
-py_binary(
-    name = "mirror_go_repos",
-    srcs = [
-        "mirror_go_repos.py",
-    ],
-    data = [
-        "@go_sdk//:bin/go",
-    ],
-    target_compatible_with = ["//tools/platforms/go:has_support"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":mirror_lib",
-    ],
-)
 
 # The remainder of this file exists to create a NOOP toolchain for Go on
 # platforms that don't support Go. We can probably get rid of this once
 # https://github.com/bazelbuild/bazel/issues/12897 is fixed.
 #
-# For platforms that do support Go, we use go_register_toolchain() in
-# WORKSPACE.
+# For platforms that do support Go, MODULE.bazel registers go_sdk's.
 
 write_file(
     name = "noop_error_exit",

@@ -705,7 +705,7 @@
     },
     "//tools/cpp:extensions.bzl%dev_toolchains_extension": {
       "general": {
-        "bzlTransitiveDigest": "7wBRapraoMqO6aRsje9UyqVDKq+tbccJBim5nymY39A=",
+        "bzlTransitiveDigest": "GP3mWY2odNh+s2DcsJjc+ZMnFc7tu4Hq1cmHH/rHW1o=",
         "usagesDigest": "lLLJpwFDW4jsRyag0p47iIByB/3D75KpYBRl4SjoPYo=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -737,7 +737,7 @@
     },
     "//tools/frc:extensions.bzl%frc_deps_extension": {
       "general": {
-        "bzlTransitiveDigest": "+G/asNchiodIsiMSDaAICsqboHJPoIw/IFQENJqU50I=",
+        "bzlTransitiveDigest": "71LPkI64kYt1rZQsCJgyROxajNrQ5Mu+9ZOKHZEo3AM=",
         "usagesDigest": "LNojzjbeMVSfZXgWCJWiq1Cjot/rHzz5Rzf/cq8saR4=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"

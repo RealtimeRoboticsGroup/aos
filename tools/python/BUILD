@@ -19,8 +19,7 @@ pip_compile(
         # requirements.
         "--no-strip-extras",
         # Grab the hashes from both our own index and the upstream index. This
-        # lets the `pip wheel` command generate wheels properly. We restrict the
-        # downloads in WORKSPACE sufficiently for CI purposes.
+        # lets the `pip wheel` command generate wheels properly.
         "--default-index=https://realtimeroboticsgroup.org/build-dependencies/wheelhouse/simple",
         "--index=https://pypi.org/simple",
     ],

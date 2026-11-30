@@ -25,7 +25,6 @@ starlark_files=($(git ls-tree --name-only --full-tree -r @ \
         -e '^BUILD$' \
         -e '/BUILD$' \
         -e '/BUILD.bazel$' \
-        -e '^WORKSPACE$' \
         || :)))
 
 # If we have any Starlark files, format them.

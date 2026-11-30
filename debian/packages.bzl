@@ -1,4 +1,3 @@
-load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//tools/build_rules:clean_dep.bzl", "clean_dep")
@@ -17,16 +16,15 @@ load("//tools/platforms:host_platform.bzl", "host_compatible_with")
 # 2. The "download_packages" steps prints the location of the deb packages
 #    after it prints the "_files" dictionary. Take the deb packages from there
 #    and upload them to https://realtimeroboticsgroup.org/build-dependencies/.
-# 3. Add the newly uploaded deb packages as WORKSPACE entries using the
-#    "generate_repositories_for_debs" helper. Load the "_files" dictionary
-#    created earlier and the "generate_repositories_for_debs" helper and call
-#    them together in the WORKSPACE file.
+# 3. Add the newly uploaded deb packages as repositories with a module
+#    extension like debian_deps_extension in //debian:extensions.bzl, and
+#    use_repo them in MODULE.bazel.
 # 4. Add a "generate_deb_tarball" target to //debian/BUILD. Pass in the
 #    "_files" dictionary created earlier by loading it from the .bzl file.
 # 5. Invoke "bazel build" on the "generate_deb_tarball" target you just created
 #    and upload the resulting tarball to https://realtimeroboticsgroup.org/build-dependencies.
-# 6. Add a new "new_http_archive" entry to the WORKSPACE file for the tarball
-#    you just uploaded.
+# 6. Add a new http_archive to MODULE.bazel for the tarball you just
+#    uploaded.
 #
 # Updating existing packages:
 # 1. Read above instructions.
@@ -109,22 +107,6 @@ def convert_deb_to_target(deb):
     target = target.replace("+", "x")
     target = target.replace("~", "_")
     return "deb_%s_repo" % target
-
-def generate_repositories_for_debs(files, base_url = "https://realtimeroboticsgroup.org/build-dependencies"):
-    """A WORKSPACE helper to add all the deb packages in the dictionary as a repo.
-
-    The files dictionary must be one generated with the "download_packages"
-    helper above.
-    """
-    for f in files.keys():
-        name = convert_deb_to_target(f)
-        if name not in native.existing_rules():
-            http_file(
-                name = name,
-                urls = [base_url + "/" + f],
-                sha256 = files[f],
-                downloaded_file_path = f,
-            )
 
 def generate_deb_tarball(name, files, target_compatible_with = None, deb_label = "@%s//file"):
     """Takes all debs in the dictionary and generates one tarball from them.

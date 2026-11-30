@@ -1,13 +1,5 @@
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive", "http_file")
 
-def com_github_foxglove_mcap_mcap_repo():
-    http_file(
-        name = "com_github_foxglove_mcap_mcap",
-        executable = True,
-        sha256 = "e87895e9af36db629ad01c554258ec03d07b604bc61a0a421449c85223357c71",
-        urls = ["https://github.com/foxglove/mcap/releases/download/releases%2Fmcap-cli%2Fv0.0.51/mcap-linux-amd64"],
-    )
-
 def frc2026_field_map_welded_repo():
     http_file(
         name = "frc2026_field_map_welded",

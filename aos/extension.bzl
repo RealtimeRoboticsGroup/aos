@@ -25,8 +25,6 @@ load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 _VERSION = "25.12.19"
 
-# Shared with WORKSPACE mode, which applies the same patches to the same
-# archive -- load this list there rather than repeating it.
 FLATBUFFERS_PATCHES = [
     "01-verifier-max-tables-3m.patch",
     "02-cpp-has-clear-scalar-api.patch",

@@ -279,10 +279,8 @@ py_test(
 )
 
 # Materialize the upstream flatbuffers python sources into this package so the
-# resulting py_library has a stable `imports` path that resolves identically
-# under both WORKSPACE and bzlmod modes (the upstream files live under
-# external/aos_flatbuffers in WORKSPACE mode and external/
-# flatbuffers+ in bzlmod mode, which is awkward to express via py_library
+# resulting py_library has a stable `imports` path (the upstream files live
+# under external/flatbuffers+, which is awkward to express via py_library
 # imports = ["..."] alone).
 genrule(
     name = "flatpy_pkg",

@@ -2,7 +2,7 @@
 
 All Bazel external dependencies in this repository are downloaded through a mirror hosted at `realtimeroboticsgroup.org/build-dependencies`. This is enforced by `--downloader_config=tools/dependency_rewrite` in `.bazelrc`.
 
-If you add or update an external dependency (via `MODULE.bazel` / Bzlmod or legacy `WORKSPACE` rules), Bazel will fail to fetch the files with a `404 Not Found` error because they are not yet present on the mirror.
+If you add or update an external dependency in `MODULE.bazel`, Bazel will fail to fetch the files with a `404 Not Found` error because they are not yet present on the mirror.
 
 ## How to Rehost
 

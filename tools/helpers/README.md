@@ -6,7 +6,7 @@ Use `tools/helpers/build_from_llvm.py` to build LLVM release tarballs from
 `llvm-project` source.
 
 This is intended for occasional regeneration of the LLVM tarballs referenced by
-AOS in `MODULE.bazel` and `WORKSPACE`.
+AOS in `MODULE.bazel`.
 
 ### Prerequisites
 
@@ -85,10 +85,7 @@ shasum -a 256 \
   /tmp/llvm-build-darwin-aarch64/clang+llvm-21.1.1-aarch64-apple-darwin.tar.zst
 ```
 
-Copy the hashes into `llvm_extra_distributions` in both:
-
-- `MODULE.bazel`
-- `WORKSPACE`
+Copy the hashes into `llvm_extra_distributions` in `MODULE.bazel`.
 
 Then upload/rehost the tarballs and keep `llvm_alternative_sources` in sync if
 needed.
