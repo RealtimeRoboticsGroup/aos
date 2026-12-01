@@ -20,13 +20,9 @@ class TestPipImports(unittest.TestCase):
 
         # Make sure we're sourcing numpy from the expected source. We could
         # pick any of the three we imported above.
-        # This needs to support both the workspace and bzlmod paths as we
-        # migrate.
         self.assertTrue(
             numpy.__file__.endswith("site-packages/numpy/__init__.py")
-            and ("pip_deps_numpy" in numpy.__file__
-                 or "rules_python++pip+pip_deps" in numpy.__file__),
-            numpy.__file__)
+            and "rules_python++pip+pip_deps" in numpy.__file__, numpy.__file__)
 
     def test_load_shared_libraries_from_template(self):
         """Validates that we can find and load a shared library from every directory added to PYTHON_LIBRARY_PATH in the template."""
@@ -67,14 +63,9 @@ class TestPipImports(unittest.TestCase):
         python_base = sys.base_prefix
         parent_dir = os.path.dirname(python_base)
 
-        sysroot_dir = None
-        for name in ["amd64_debian_sysroot+", "amd64_debian_sysroot"]:
-            p = os.path.join(parent_dir, name)
-            if os.path.isdir(p):
-                sysroot_dir = p
-                break
+        sysroot_dir = os.path.join(parent_dir, "amd64_debian_sysroot+")
         self.assertTrue(
-            sysroot_dir,
+            os.path.isdir(sysroot_dir),
             f"Could not locate sysroot directory in runfiles (parent: {parent_dir})"
         )
 
@@ -164,13 +155,6 @@ class TestPipImports(unittest.TestCase):
                 "NCCL_DIR_NAME":
                 "rules_python++pip+aos_pip_deps_310_nvidia_nccl_cu12",
             },
-            "runtime_binary_workspace_3_10.sh": {
-                "PYTHON_VER": "3_10",
-                "SHORT_VER": "310",
-                "PYTHON_REPO_DIR": "python_3_10_x86_64-unknown-linux-gnu",
-                "SYSROOT_DIR_NAME": "amd64_debian_sysroot",
-                "NCCL_DIR_NAME": "pip_deps_nvidia_nccl_cu12",
-            },
             "runtime_binary_bzlmod_3_13.sh": {
                 "PYTHON_VER":
                 "3_13",
@@ -182,13 +166,6 @@ class TestPipImports(unittest.TestCase):
                 "amd64_debian_sysroot+",
                 "NCCL_DIR_NAME":
                 "rules_python++pip+aos_pip_deps_313_nvidia_nccl_cu12",
-            },
-            "runtime_binary_workspace_3_13.sh": {
-                "PYTHON_VER": "3_13",
-                "SHORT_VER": "313",
-                "PYTHON_REPO_DIR": "python_3_13_x86_64-unknown-linux-gnu",
-                "SYSROOT_DIR_NAME": "amd64_debian_sysroot",
-                "NCCL_DIR_NAME": "pip_deps_nvidia_nccl_cu12",
             },
         }
 
