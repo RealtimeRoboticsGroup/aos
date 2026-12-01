@@ -135,8 +135,16 @@ setup_cuda_environment() {
 }
 
 setup_cuda_environment
-export LD_LIBRARY_PATH
 
 # Prevent Python from importing the host's installed packages.
-ln -sf "$PYTHON_BIN" "$(dirname $0)/python3"
-exec "$(dirname $0)/python3" "$@"
+readonly PYTHON_LINK="$(dirname "$0")/python3"
+ln -sf "$PYTHON_BIN" "${PYTHON_LINK}"
+
+# Run Python on the sysroot's dynamic loader, with the library path for
+# Python alone.  Host programs (ln above, and whatever Python runs) must not
+# see the sysroot's glibc: loading it on the host's loader aborts ("stack
+# smashing detected") whenever the host's glibc is a different version.  The
+# runtime carries the sysroot's glibc, so its loader is always there.
+exec "${SYSROOT_DIR}/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+  --library-path "${LD_LIBRARY_PATH}" \
+  --argv0 "${PYTHON_LINK}" "${PYTHON_LINK}" "$@"

@@ -136,6 +136,20 @@ py_runtime(
     name = "python3_10_bzlmod_runtime",
     files = [
         "runtime_binary_bzlmod_3_10.sh",
+        # Python runs on the sysroot's glibc, so it needs the libraries
+        # manylinux wheels expect the system to have from there too.
+        "@amd64_debian_sysroot//:libc6-filegroup",
+        "@amd64_debian_sysroot//:libgcc-s1-filegroup",
+        "@amd64_debian_sysroot//:libexpat1-filegroup",
+        "@amd64_debian_sysroot//:libgl1-filegroup",
+        "@amd64_debian_sysroot//:libglib2.0-0-filegroup",
+        "@amd64_debian_sysroot//:libice6-filegroup",
+        "@amd64_debian_sysroot//:libsm6-filegroup",
+        "@amd64_debian_sysroot//:libstdc++6-filegroup",
+        "@amd64_debian_sysroot//:libx11-6-filegroup",
+        "@amd64_debian_sysroot//:libxext6-filegroup",
+        "@amd64_debian_sysroot//:libxrender1-filegroup",
+        "@amd64_debian_sysroot//:zlib1g-filegroup",
         "@python_3_10_x86_64-unknown-linux-gnu//:files",
     ],
     interpreter = "runtime_binary_bzlmod_3_10.sh",
@@ -166,6 +180,20 @@ py_runtime(
     name = "python3_13_bzlmod_runtime",
     files = [
         "runtime_binary_bzlmod_3_13.sh",
+        # Python runs on the sysroot's glibc, so it needs the libraries
+        # manylinux wheels expect the system to have from there too.
+        "@amd64_debian_sysroot//:libc6-filegroup",
+        "@amd64_debian_sysroot//:libgcc-s1-filegroup",
+        "@amd64_debian_sysroot//:libexpat1-filegroup",
+        "@amd64_debian_sysroot//:libgl1-filegroup",
+        "@amd64_debian_sysroot//:libglib2.0-0-filegroup",
+        "@amd64_debian_sysroot//:libice6-filegroup",
+        "@amd64_debian_sysroot//:libsm6-filegroup",
+        "@amd64_debian_sysroot//:libstdc++6-filegroup",
+        "@amd64_debian_sysroot//:libx11-6-filegroup",
+        "@amd64_debian_sysroot//:libxext6-filegroup",
+        "@amd64_debian_sysroot//:libxrender1-filegroup",
+        "@amd64_debian_sysroot//:zlib1g-filegroup",
         "@python_3_13_x86_64-unknown-linux-gnu//:files",
     ],
     interpreter = "runtime_binary_bzlmod_3_13.sh",
