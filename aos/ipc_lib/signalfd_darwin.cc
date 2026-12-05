@@ -14,11 +14,16 @@
 #include "absl/log/absl_log.h"
 
 // A kqueue with an EVFILT_SIGNAL filter for each signal goes readable like a
-// signalfd.  EVFILT_SIGNAL doesn't see signals sent to a thread.
+// signalfd.  Where it differs from Linux:
 //
-// XNU can leave a signal which every thread blocks pending on a thread other
-// than the one which reads it, so a handler which does nothing is installed
-// while this exists.  That thread then ignores it when it unblocks it.
+//  * EVFILT_SIGNAL doesn't see signals sent to a thread (pthread_kill(3),
+//    raise(3)).
+//  * Fault signals (SIGSEGV etc.) aren't blocked; see IsFaultSignal().
+//  * XNU can leave a signal which every thread blocks pending on a thread
+//    other than the one which reads it, so a handler which does nothing is
+//    installed while this exists.  That thread then ignores it when it
+//    unblocks it.  LeaveSignalBlocked() leaves that handler installed too, so
+//    the process keeps ignoring the signal afterwards.
 
 namespace aos::ipc_lib {
 namespace {
@@ -46,6 +51,8 @@ void IgnoreSignal(int) {}
 
 SignalFd::SignalFd(::std::initializer_list<unsigned int> signal_list) {
   ABSL_PCHECK((fd_ = kqueue()) >= 0) << ": Failed to create a kqueue";
+  // XNU marks every kqueue close-on-exec, like the SFD_CLOEXEC signalfd on
+  // Linux.
 
   // Watch the signals before blocking them, so one which arrives in between
   // is seen.
@@ -59,7 +66,9 @@ SignalFd::SignalFd(::std::initializer_list<unsigned int> signal_list) {
   ABSL_CHECK_EQ(0, sigemptyset(&blocked_mask_));
   ABSL_CHECK_EQ(0, sigemptyset(&handled_mask_));
   for (int signal : signal_list) {
-    if (IsFaultSignal(signal)) {
+    // A signal listed twice would otherwise save our own handler as the one
+    // to restore.
+    if (IsFaultSignal(signal) || sigismember(&handled_mask_, signal) == 1) {
       continue;
     }
     ABSL_CHECK_EQ(0, sigaddset(&blocked_mask_, signal));
@@ -83,16 +92,36 @@ SignalFd::SignalFd(::std::initializer_list<unsigned int> signal_list) {
   }
 
   // EVFILT_SIGNAL misses signals which are already pending, and a signalfd
-  // reports them, so report them with a user event.
-  sigset_t pending;
-  ABSL_PCHECK(sigpending(&pending) == 0);
+  // reports them, so report them with a user event.  A signal which arrived
+  // after it was blocked is both pending and recorded by EVFILT_SIGNAL, so take
+  // everything EVFILT_SIGNAL has recorded so far as well, and report each
+  // signal once.
+  sigset_t listed;
+  ABSL_CHECK_EQ(0, sigemptyset(&listed));
   for (int signal : signal_list) {
-    if (sigismember(&pending, signal)) {
+    ABSL_CHECK_EQ(0, sigaddset(&listed, signal));
+  }
+  sigset_t report;
+  ABSL_PCHECK(sigpending(&report) == 0);
+  {
+    struct kevent events[NSIG];
+    const struct timespec zero = {};
+    int count;
+    while ((count = kevent(fd_, nullptr, 0, events, NSIG, &zero)) > 0) {
+      for (int i = 0; i < count; ++i) {
+        ABSL_CHECK_EQ(0, sigaddset(&report, static_cast<int>(events[i].ident)));
+      }
+    }
+    ABSL_PCHECK(count == 0) << ": Failed to read recorded signals";
+  }
+  for (int signal = 1; signal < NSIG; ++signal) {
+    if (sigismember(&listed, signal) == 1 &&
+        sigismember(&report, signal) == 1) {
       struct kevent ev;
       EV_SET(&ev, signal, EVFILT_USER, EV_ADD | EV_ONESHOT, NOTE_TRIGGER, 0,
              nullptr);
       ABSL_PCHECK(kevent(fd_, &ev, 1, nullptr, 0, nullptr) == 0)
-          << ": Failed to report pending signal " << signal;
+          << ": Failed to report signal " << signal;
     }
   }
 }
@@ -146,6 +175,10 @@ SignalInfo SignalFd::Read() {
 
 void SignalFd::LeaveSignalBlocked(unsigned int signal) {
   ABSL_CHECK_EQ(0, sigdelset(&blocked_mask_, signal));
+  // Keep the handler which does nothing too.  XNU can leave a signal Read()
+  // already reported pending on another thread, and with the old handler back
+  // it would be handled a second time once that thread unblocks it.  Unlike
+  // Linux, that leaves this process ignoring the signal afterwards.
   ABSL_CHECK_EQ(0, sigdelset(&handled_mask_, signal));
 }
 
