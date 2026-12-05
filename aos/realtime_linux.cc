@@ -62,8 +62,10 @@ void NewHook(const void *ptr, size_t size);
 void DeleteHook(const void *ptr);
 
 namespace {
+// Read through a TLS descriptor on x86-64, so the malloc hooks don't call
+// __tls_get_addr.  See copts in aos/BUILD.
 thread_local bool is_realtime = false;
-}
+}  // namespace
 
 bool GetIsRealtime() { return is_realtime; }
 void SetIsRealtime(bool realtime) { is_realtime = realtime; }
