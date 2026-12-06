@@ -670,6 +670,8 @@ cc_test(
         "configuration_test.cc",
     ],
     data = [
+        "//aos/testdata:label_import_config",
+        "//aos/testdata:repository_import_config",
         "//aos/testdata:test_configs",
         "//aos/testing/ping_pong:ping_fbs_reflection_out",
         "//aos/testing/ping_pong:pingpong_config",

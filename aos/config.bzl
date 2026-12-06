@@ -4,7 +4,27 @@ load("//tools/build_rules:select.bzl", "address_size_select")
 AosConfigInfo = provider(fields = [
     "transitive_flatbuffers",
     "transitive_src",
+    "repository_roots",
 ])
+
+def _repository_roots(deps):
+    """Maps each repository named in deps to where it lives in the execroot.
+
+    A config json can import "@repo//package:file.json" from another
+    repository as long as the aos_config for that file is in deps, e.g.
+    deps = ["@repo//package:config"].  The repository name is resolved with
+    the calling BUILD file's repository mapping, so it matches what the user
+    would write in a label.
+    """
+    if type(deps) != "list":
+        return {}
+    roots = {}
+    for dep in deps:
+        if not dep.startswith("@") or "//" not in dep:
+            continue
+        name = dep[1:dep.index("//")]
+        roots[name] = native.package_relative_label(dep).workspace_root or "."
+    return roots
 
 def aos_config(name, src, flatbuffers = [], deps = [], visibility = None, testonly = False, target_compatible_with = None):
     if src.split(":")[-1].split("/")[-1] == name + ".json":
@@ -23,6 +43,7 @@ def aos_config(name, src, flatbuffers = [], deps = [], visibility = None, teston
         config_stripped = name + ".stripped.json",
         config_binary = name + ".bfbs",
         deps = deps,
+        repository_roots = _repository_roots(deps),
         flatbuffers = [expand_label(flatbuffer) + "_reflection_out" for flatbuffer in flatbuffers],
         visibility = visibility,
         testonly = testonly,
@@ -44,11 +65,31 @@ def _aos_config_impl(ctx):
         transitive = [dep[AosConfigInfo].transitive_src for dep in ctx.attr.deps],
     )
 
+    # ctx.attr.repository_roots holds the mappings for this target's own deps.
+    # It has to come from the macro: by the time the rule runs, deps are
+    # resolved Labels and the "@name" the user wrote (which is what the json
+    # imports use) is gone.  Imports in transitively imported files are
+    # resolved by the same flattener invocation, so merge in the mappings from
+    # all of the deps too.
+    repository_roots = {}
+    for roots in [dep[AosConfigInfo].repository_roots for dep in ctx.attr.deps] + [ctx.attr.repository_roots]:
+        for name, root in roots.items():
+            if repository_roots.get(name, root) != root:
+                fail("Repository @%s resolves to both %s and %s" % (name, repository_roots[name], root))
+            repository_roots[name] = root
+
     all_files = flatbuffers_depset.to_list() + src_depset.to_list()
+    repository_roots_flags = []
+    if repository_roots:
+        repository_roots_flags.append("--repository_roots=" + ",".join([
+            "%s=%s" % (name, root)
+            for name, root in sorted(repository_roots.items())
+        ]))
     ctx.actions.run(
         outputs = [stripped_config, binary_config],
         inputs = all_files,
-        arguments = ctx.attr.flags + [
+        arguments = ctx.attr.flags + repository_roots_flags + [
+            "--repository_root=" + (ctx.label.workspace_root or "."),
             "--stripped_output=" + stripped_config.path,
             "--binary_output=" + binary_config.path,
             (ctx.label.workspace_root or ".") + "/" + ctx.files.src[0].short_path,
@@ -60,7 +101,8 @@ def _aos_config_impl(ctx):
     ctx.actions.run(
         outputs = [config],
         inputs = all_files,
-        arguments = ctx.attr.flags + [
+        arguments = ctx.attr.flags + repository_roots_flags + [
+            "--repository_root=" + (ctx.label.workspace_root or "."),
             "--full_output=" + config.path,
             (ctx.label.workspace_root or ".") + "/" + ctx.files.src[0].short_path,
             ctx.bin_dir.path,
@@ -77,6 +119,7 @@ def _aos_config_impl(ctx):
         AosConfigInfo(
             transitive_flatbuffers = flatbuffers_depset,
             transitive_src = src_depset,
+            repository_roots = repository_roots,
         ),
     ]
 
@@ -93,6 +136,9 @@ _aos_config = rule(
         ),
         "flatbuffers": attr.label_list(
             mandatory = False,
+        ),
+        "repository_roots": attr.string_dict(
+            doc = "Repository name to execroot-relative directory, for resolving @repo// imports.",
         ),
         "src": attr.label(
             mandatory = True,
@@ -123,7 +169,7 @@ def _aos_config_flatbuffers_impl(ctx):
         ctx.files.flatbuffers,
         transitive = [dep[AosConfigInfo].transitive_flatbuffers for dep in ctx.attr.deps],
     )
-    return [AosConfigInfo(transitive_flatbuffers = flatbuffers_depset, transitive_src = depset())]
+    return [AosConfigInfo(transitive_flatbuffers = flatbuffers_depset, transitive_src = depset(), repository_roots = {})]
 
 _aos_config_flatbuffers = rule(
     attrs = {

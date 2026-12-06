@@ -1,0 +1,5 @@
+{
+  "imports": [
+    "//aos/testdata/config2.json"
+  ]
+}

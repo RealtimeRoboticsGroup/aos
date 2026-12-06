@@ -17,6 +17,12 @@ ABSL_FLAG(std::string, stripped_output, "",
 ABSL_FLAG(
     std::string, binary_output, "",
     "If provided, the path to write the binary flatbuffer configuration to.");
+ABSL_FLAG(std::string, repository_root, ".",
+          "Directory of the repository the config is in, used to resolve "
+          "imports of the form //package:file.json.");
+ABSL_FLAG(std::vector<std::string>, repository_roots, {},
+          "Comma separated list of repo=path pairs used to resolve imports of "
+          "the form @repo//package:file.json.");
 
 namespace aos {
 
@@ -29,9 +35,21 @@ int Main(int argc, char **argv) {
   // files), we need to tell ReadConfig where the generated files directory is.
   const char *bazel_outs_directory = argv[2];
 
+  configuration::RepositoryRoots repository_roots{
+      .current = absl::GetFlag(FLAGS_repository_root), .repositories = {}};
+  for (const std::string &repository_root :
+       absl::GetFlag(FLAGS_repository_roots)) {
+    const size_t equals = repository_root.find('=');
+    ABSL_CHECK_NE(equals, std::string::npos)
+        << ": --repository_roots entry " << repository_root
+        << " must be of the form repo=path.";
+    repository_roots.repositories.emplace(repository_root.substr(0, equals),
+                                          repository_root.substr(equals + 1));
+  }
+
   ABSL_VLOG(1) << "Reading " << config_path;
-  FlatbufferDetachedBuffer<Configuration> config =
-      configuration::ReadConfig(config_path, {bazel_outs_directory});
+  FlatbufferDetachedBuffer<Configuration> config = configuration::ReadConfig(
+      config_path, {bazel_outs_directory}, repository_roots);
 
   for (const Channel *channel : *config.message().channels()) {
     if (channel->max_size() % alignof(flatbuffers::largest_scalar_t) != 0) {

@@ -3,6 +3,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
 #include <string_view>
 
 #include "aos/configuration_generated.h"  // IWYU pragma: export
@@ -16,17 +19,31 @@ namespace aos {
 // from wherever.
 namespace configuration {
 
+// Describes where Bazel repositories live, for resolving label style imports:
+//   "//package:file.json" resolves against the repository of the importing
+//   file, and "@repo//package:file.json" against repositories["repo"].
+// Relative imports keep the repository of the importing file.
+struct RepositoryRoots {
+  // Directory of the repository the top level config is in.
+  std::string current = ".";
+  // Maps a repository name (e.g. "aos") to its directory (e.g. "." or
+  // "external/aos+").
+  std::map<std::string, std::string, std::less<>> repositories;
+};
+
 // Reads a json configuration.  This includes all imports and merges.  Note:
 // duplicate imports or invalid paths will result in a FATAL.
 FlatbufferDetachedBuffer<Configuration> ReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths = {});
+    const std::vector<std::string_view> &extra_import_paths = {},
+    const RepositoryRoots &repository_roots = {});
 
 // Reads a json configuration.  This includes all imports and merges. Returns
 // std::nullopt on duplicate imports or invalid paths.
 std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths = {});
+    const std::vector<std::string_view> &extra_import_paths = {},
+    const RepositoryRoots &repository_roots = {});
 
 // Sorts and merges entries in a config.
 FlatbufferDetachedBuffer<Configuration> MergeConfiguration(

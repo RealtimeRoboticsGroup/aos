@@ -1,0 +1,5 @@
+{
+  "imports": [
+    "@aos:config2.json"
+  ]
+}

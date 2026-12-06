@@ -180,7 +180,7 @@ For this system we will create a file named `pingpong.json` that has contents of
       "frequency": 4500
     }
   ],
-  "imports": ["../aos/events/aos.json"]
+  "imports": ["@aos//aos/events:aos.json"]
 }
 ```
 
@@ -215,11 +215,11 @@ There is also a `max_size` channel value that allows you to increase the allowab
 
 ```json
   "imports": [
-    "../aos/events/aos.json"
+    "@aos//aos/events:aos.json"
   ]
 ```
 
-This imports the `aos.json` config, which defines some common channels that are potentially relevant for any AOS system. Note that imports are relative.
+This imports the `aos.json` config, which defines some common channels that are potentially relevant for any AOS system. Imports are normally paths relative to the importing file. Imports can also be written as Bazel labels: `//package:file.json` refers to a file in the same repository as the importing file, and `@repo//package:file.json` to a file in another repository. `aos_config` works out where each repository lives from the `@repo//...` labels in its `deps`, so the imported config must be listed there (as shown below). This works both inside the AOS repository and from a repository that depends on it.
 
 Next, we need to use the `aos_config` Bazel rule to generate the processed config that can actually be used on a real system. Internally, the `aos_config` rule is feeding the hand-written configurations through the `config_flattener` which does a few things:
 
