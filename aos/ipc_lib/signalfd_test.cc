@@ -1,5 +1,6 @@
 #include "aos/ipc_lib/signalfd.h"
 
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -159,8 +160,40 @@ TEST(SignalFdTest, ReadAlreadyPendingSignal) {
     ASSERT_TRUE(WaitReadable(signalfd.fd()));
     EXPECT_EQ(static_cast<uint32_t>(SIGUSR1), signalfd.Read().ssi_signo);
     EXPECT_FALSE(IsPending(SIGUSR1));
+    // Reported once, like a signalfd does.
+    EXPECT_EQ(0u, signalfd.Read().ssi_signo);
   }
   ABSL_PCHECK(pthread_sigmask(SIG_UNBLOCK, &test_mask, nullptr) == 0);
+}
+
+// Verify that the fd isn't inherited across exec.
+TEST(SignalFdTest, CloseOnExec) {
+  ::aos::testing::EnableTestLogging();
+  SignalFd signalfd({SIGUSR1});
+  const int flags = fcntl(signalfd.fd(), F_GETFD);
+  ABSL_PCHECK(flags != -1);
+  EXPECT_TRUE(flags & FD_CLOEXEC);
+}
+
+// Verify that listing a signal twice still leaves the handler it had before
+// once the SignalFd is gone.
+TEST(SignalFdTest, DuplicateSignalKeepsHandler) {
+  ::aos::testing::EnableTestLogging();
+  struct sigaction action, old_action;
+  std::memset(&action, 0, sizeof(action));
+  action.sa_handler = CountSignal;
+  ABSL_CHECK_EQ(0, sigemptyset(&action.sa_mask));
+  ABSL_PCHECK(sigaction(SIGUSR2, &action, &old_action) == 0);
+
+  {
+    SignalFd signalfd({SIGUSR2, SIGUSR2});
+  }
+
+  struct sigaction now;
+  ABSL_PCHECK(sigaction(SIGUSR2, nullptr, &now) == 0);
+  EXPECT_EQ(&CountSignal, now.sa_handler);
+
+  ABSL_PCHECK(sigaction(SIGUSR2, &old_action, nullptr) == 0);
 }
 
 // Verify that SignalFd responds correctly when some other code unblocks one of

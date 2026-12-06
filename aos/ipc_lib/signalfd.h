@@ -24,9 +24,7 @@ struct SignalInfo {
 // Class to manage a signalfd.
 //
 // This is the general "turn a set of signals into a readable fd" primitive
-// (used e.g. by starter to watch child-process signals).  On macOS, signals
-// sent to a thread (pthread_kill(3), raise(3)) aren't seen, and fault signals
-// (SIGSEGV etc.) aren't blocked.
+// (used e.g. by starter to watch child-process signals).
 //
 // For the thread-wakeup mechanism, use ThreadSignalReceiver instead.
 class SignalFd {
