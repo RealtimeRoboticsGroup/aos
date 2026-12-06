@@ -4,6 +4,7 @@
 #include "absl/log/absl_log.h"
 #include "absl/log/absl_vlog_is_on.h"
 
+#include "aos/application_interface/application_macro.h"
 #include "aos/json_to_flatbuffer.h"
 #include "aos/logging/logging.h"
 #include "aos/testing/ping_pong/ping_static.h"
@@ -77,3 +78,5 @@ void Ping::HandlePong(const examples::Pong &pong) {
 }
 
 }  // namespace aos
+
+AOS_REGISTER_APPLICATION("ping", aos::Ping)

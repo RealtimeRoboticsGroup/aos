@@ -336,7 +336,19 @@
   ],
   "applications": [
     {
+      "name": "ping",
+      "executable_name": "ping",
+      "nodes": ["pi1"]
+    },
+    {
+      "name": "pong",
+      "executable_name": "pong",
+      "nodes": ["pi2"]
+    },
+    {
       "name": "ping2",
+      "executable_name": "ping",
+      "nodes": ["pi1"],
       "maps": [
         {
           "match": {
@@ -350,6 +362,8 @@
     },
     {
       "name": "pong2",
+      "executable_name": "pong",
+      "nodes": ["pi3"],
       "maps": [
         {
           "match": {
@@ -357,32 +371,6 @@
           },
           "rename": {
             "name": "/test2"
-          }
-        }
-      ]
-    },
-    {
-      "name": "ping3",
-      "maps": [
-        {
-          "match": {
-            "name": "/test"
-          },
-          "rename": {
-            "name": "/test3"
-          }
-        }
-      ]
-    },
-    {
-      "name": "pong3",
-      "maps": [
-        {
-          "match": {
-            "name": "/test"
-          },
-          "rename": {
-            "name": "/test3"
           }
         }
       ]
