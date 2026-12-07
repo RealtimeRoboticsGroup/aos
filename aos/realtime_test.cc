@@ -380,7 +380,7 @@ void ReportSchedulingPolicy() {
   char buffer[64];
   const int size =
       snprintf(buffer, sizeof(buffer), "\npolicy while dying: %d\n",
-               sched_getscheduler(0));
+               GetCurrentThreadSchedulingPolicy());
   if (size > 0) {
     // Nothing useful to do if this fails; we are on our way out.
     [[maybe_unused]] const ssize_t written =

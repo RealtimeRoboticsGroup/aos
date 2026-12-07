@@ -219,6 +219,11 @@ int GetCurrentThreadRealtimePriority() { return fake_rt_priority; }
 
 int GetCurrentThreadSchedulingPolicy() { return fake_rt_policy; }
 
+void FatalUnsetFakeRealtimePriority() {
+  fake_rt_priority = 0;
+  fake_rt_policy = SCHED_OTHER;
+}
+
 // There are multiple ways to hook into malloc, but this appears to be the best.
 // We could edit the zone hooks directly to inject ourselves in the middle, do
 // this (add a proxy zone), or use a dynamic library to interpose malloc.
