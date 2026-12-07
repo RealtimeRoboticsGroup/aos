@@ -29,7 +29,7 @@ class TestPipImports(unittest.TestCase):
             numpy.__file__)
 
     def test_load_shared_libraries_from_template(self):
-        """Validates that we can find and load a shared library from every directory added to LD_LIBRARY_PATH in the template."""
+        """Validates that we can find and load a shared library from every directory added to PYTHON_LIBRARY_PATH in the template."""
         import ctypes
         import os
         import re
@@ -46,21 +46,22 @@ class TestPipImports(unittest.TestCase):
                 break
         self.assertTrue(base_path, f"Could not find tools/python in runfiles")
 
-        # Read template to extract the LD_LIBRARY_PATH additions
+        # Read template to extract the PYTHON_LIBRARY_PATH additions
         template_path = os.path.join(base_path, "runtime_binary.sh.tpl")
         self.assertTrue(os.path.isfile(template_path),
                         f"Missing template: {template_path}")
         with open(template_path, "r") as f:
             template_content = f.read()
 
-        # Parse LD_LIBRARY_PATH=":${BASE_PATH}/lib" and LD_LIBRARY_PATH+=":${SYSROOT_DIR}/..."
-        patterns = re.findall(r'LD_LIBRARY_PATH\+?="([^"]+)"',
+        # Parse PYTHON_LIBRARY_PATH="${BASE_PATH}/lib" and PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/..."
+        patterns = re.findall(r'PYTHON_LIBRARY_PATH\+?="([^"]+)"',
                               template_content)
         patterns = [
-            p for p in patterns
-            if p.startswith(':${BASE_PATH}') or p.startswith(':${SYSROOT_DIR}')
+            p for p in patterns if p.lstrip(':').startswith('${BASE_PATH}')
+            or p.lstrip(':').startswith('${SYSROOT_DIR}')
         ]
-        self.assertTrue(patterns, "No LD_LIBRARY_PATH lines found in template")
+        self.assertTrue(patterns,
+                        "No PYTHON_LIBRARY_PATH lines found in template")
 
         # Resolve variables based on the active Python installation and sysroot in runfiles
         python_base = sys.base_prefix
@@ -109,7 +110,7 @@ class TestPipImports(unittest.TestCase):
             errors = []
             for so_file in so_files:
                 try:
-                    # Some libraries might fail to load because their dependencies are not in LD_LIBRARY_PATH yet,
+                    # Some libraries might fail to load because their dependencies are not on the library path yet,
                     # but we only need to successfully load at least one library to confirm the path works.
                     ctypes.CDLL(so_file)
                     loaded_any = True
@@ -127,7 +128,7 @@ class TestPipImports(unittest.TestCase):
         # We must have tested at least 5 standard directories (python/lib, sysroot/lib, sysroot/usr/lib, sysroot/usr/lib/gvfs, etc.)
         self.assertGreaterEqual(
             tested_dirs, 5,
-            f"Expected to test at least 5 LD_LIBRARY_PATH directories, but only tested {tested_dirs}"
+            f"Expected to test at least 5 PYTHON_LIBRARY_PATH directories, but only tested {tested_dirs}"
         )
 
     def test_runtime_binary_paths_and_contents(self):
@@ -200,13 +201,13 @@ class TestPipImports(unittest.TestCase):
 
         # Check that expected paths are in the template
         expected_template_lines = [
-            'LD_LIBRARY_PATH=":${BASE_PATH}/lib"',
-            'LD_LIBRARY_PATH+=":${SYSROOT_DIR}/lib/x86_64-linux-gnu/"',
-            'LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/"',
-            'LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/"',
-            'LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/gvfs/"',
+            'PYTHON_LIBRARY_PATH="${BASE_PATH}/lib"',
+            'PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/lib/x86_64-linux-gnu/"',
+            'PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/"',
+            'PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/"',
+            'PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/gvfs/"',
             'if [[ -e "${BASE_PATH}/../${NCCL_DIR_NAME}" ]]; then',
-            '  LD_LIBRARY_PATH+=":${BASE_PATH}/../${NCCL_DIR_NAME}/site-packages/nvidia/nccl/lib/"',
+            '  PYTHON_LIBRARY_PATH+=":${BASE_PATH}/../${NCCL_DIR_NAME}/site-packages/nvidia/nccl/lib/"',
             'fi',
         ]
         for line in expected_template_lines:
