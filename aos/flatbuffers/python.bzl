@@ -14,16 +14,11 @@ FLATC_ARGS = [
     "--gen-compare",
 ]
 
-"""Contains information about a flatbuffers schema and its dependencies.
-
-Fields:
-    main: File, the top-level flatbuffers schema file.
-    srcs: depset, the set of all dependent schema files. This includes the main file.
-"""
 FlatbufferPyInfo = provider(
+    doc = "Contains information about a flatbuffers schema and its dependencies.",
     fields = {
-        "main": "Top level source file",
-        "srcs": "Transitive source files.",
+        "main": "File, the top-level flatbuffers schema file.",
+        "srcs": "depset, the set of all dependent schema files. This includes the main file.",
     },
 )
 
@@ -52,7 +47,7 @@ def _flatbuffer_py_gen_impl(ctx):
     name = ctx.label.name
     if not name.endswith("_gen"):
         fail("Implementation expects target name to end with '_gen'.")
-    out_dir_name = name[:name.find("_gen")]
+    out_dir_name = name[:-len("_gen")]
     out_dir = ctx.actions.declare_directory(out_dir_name)
 
     flatc_args = []
@@ -148,12 +143,14 @@ def flatbuffer_py_library(
         src = src,
         deps = deps,
         visibility = visibility,
+        target_compatible_with = target_compatible_with,
     )
 
     _flatbuffer_py_gen(
         name = "%s_gen" % name,
         target = ":%s_srcs" % name,
         visibility = visibility,
+        target_compatible_with = target_compatible_with,
     )
 
     py_library(
