@@ -1,34 +1,25 @@
 #!/bin/bash
-# Generic wrapper around the CUDA host tools (ptxas, fatbinary,
-# nvlink, bin2c) shipped in the aarch64 Orin sysroot. All four are
-# x86_64-linux ELF binaries; clang invokes them by name from the
-# synthetic CUDA root at `tools/cuda/vm/_cache/cuda_root/bin/`, where
+# Generic wrapper around the CUDA tools (ptxas, fatbinary, nvlink,
+# bin2c) shipped in the aarch64 Orin sysroot, for macOS hosts. All four
+# are aarch64-linux ELF binaries; clang invokes them by name from the
+# synthetic CUDA root at `tools/cuda/synth_root/aarch64/bin/`, where
 # every entry is a copy of *this* script. The actual tool dispatched
 # is determined by `basename "$0"`.
 #
-#   * On Linux: exec() the real x86_64-linux binary out of the
-#     `@arm64_debian_sysroot` repo unchanged.
+# It spawns a one-shot Apple Virtualization framework microvm via
+# `vfkit`, shares the relevant directories into it, runs the requested
+# tool with the sysroot's own dynamic loader and libc, and tears the VM
+# down. No daemon, no persistent VM, no docker.
 #
-#   * On Darwin: spawn a one-shot Apple Virtualization framework
-#     microvm via `vfkit`, share the relevant directories into it,
-#     register Rosetta as the binfmt handler for x86_64 ELFs, run the
-#     requested tool through Rosetta, and tear the VM down.
-#
-# No daemon, no persistent VM, no docker. ~10s of Rosetta-translation
-# cost the first time a given tool runs in each invocation; the cache
-# does not outlive the VM.
+# Linux hosts don't use this: they run NVIDIA's tools for the host from
+# @cuda.
 
 set -euo pipefail
 
 TOOL_NAME="$(basename "$0")"
 EXECROOT="$PWD"
-CUDA_BIN_REL="${AOS_CUDA_BIN_REL:-/usr/local/cuda-12.6/bin}"
-# fatbinary in the aarch64 sysroot is named per-target.
-case "$TOOL_NAME" in
-  fatbinary) TOOL_BIN="aarch64-unknown-linux-gnu-fatbinary" ;;
-  *)         TOOL_BIN="$TOOL_NAME" ;;
-esac
-TOOL_REL="${CUDA_BIN_REL}/${TOOL_BIN}"
+CUDA_BIN_REL="${AOS_CUDA_BIN_REL:-/usr/local/cuda-13.2/bin}"
+TOOL_REL="${CUDA_BIN_REL}/${TOOL_NAME}"
 
 # Inside a bazel darwin-sandbox, `external/<repo>+` is a regular
 # directory whose individual *files* are symlinks back into the real
@@ -55,16 +46,14 @@ PY
 ROOTFS_ARM64="${AOS_ARM64_ROOTFS:-$(sysroot_root \
   "${EXECROOT}/external/arm64_debian_sysroot+${CUDA_BIN_REL}/ptxas" \
   "arm64_debian_sysroot+")}"
-ROOTFS_AMD64="${AOS_AMD64_ROOTFS:-$(sysroot_root \
-  "${EXECROOT}/external/amd64_debian_sysroot+/lib64/ld-linux-x86-64.so.2" \
-  "amd64_debian_sysroot+")}"
 TOOL="${ROOTFS_ARM64}${TOOL_REL}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-  exec "$TOOL" "$@"
+  echo "cuda_tool_wrapper.sh: only for macOS hosts" >&2
+  exit 1
 fi
 
-# Darwin path: boot a vfkit microvm with Rosetta and run ptxas inside.
+# Boot a vfkit microvm and run the tool inside.
 # Bazel sandboxed actions inherit a stripped PATH; restore Homebrew so
 # vfkit is reachable.
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
@@ -118,7 +107,6 @@ WORKDIR="$(mktemp -d -t aos-cuda)"
 trap '[[ "${KEEP_WORKDIR:-}" = 1 ]] || rm -rf "$WORKDIR"' EXIT
 
 cat >"$WORKDIR/env" <<EOF
-AMD64=$ROOTFS_AMD64
 ARM64=$ROOTFS_ARM64
 CWD=$EXECROOT
 TOOL=$TOOL
@@ -147,9 +135,7 @@ fi
   --kernel-cmdline "$KCMDLINE" \
   --device virtio-rng \
   --device "virtio-serial,logFilePath=$WORKDIR/console.log" \
-  --device "rosetta,mountTag=rosetta" \
   --device "virtio-fs,sharedDir=$WORKDIR,mountTag=workdir" \
-  --device "virtio-fs,sharedDir=$ROOTFS_AMD64,mountTag=amd64_sysroot" \
   --device "virtio-fs,sharedDir=$ROOTFS_ARM64,mountTag=arm64_sysroot" \
   --device "virtio-fs,sharedDir=$EXECROOT,mountTag=execroot" \
   --device "virtio-fs,sharedDir=/private/tmp,mountTag=host_tmp" \

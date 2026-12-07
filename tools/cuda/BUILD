@@ -1,9 +1,10 @@
 """Hermetic CUDA toolchains for rules_cuda.
 
-The CUDA bits we need (`ptxas`, `fatbinary`, libdevice, headers) ship inside
-the per-platform sysroot repos, so we just point rules_cuda's clang
-toolchain at those file labels. Two toolchains are registered, gated by
-`@platforms//cpu`, so Bazel selects the right one for `--platforms`.
+On Linux hosts, CUDA 13.2 comes from NVIDIA's redistributable archives
+(`@cuda`, declared in MODULE.bazel), not the sysroots: the
+same toolkit for x86 and the Orin. Its tools are resolved for the exec
+platform; the headers and runtime are the target's. macOS hosts can't run
+those, so for the Orin they run the Orin sysroot's own tools in a VM.
 
 Compared to the old approach of stitching symlinks into a hermetic repo,
 this keeps every input as a regular Bazel artifact, which is required for
@@ -18,90 +19,91 @@ load(":synth_root.bzl", "synth_cuda_root")
 package(default_visibility = ["//visibility:public"])
 
 # Host-platform discriminator. The synth-root and vfkit-cache pieces
-# only matter on macOS; on Linux clang dispatches the real x86_64 host
-# tools directly out of the aarch64 sysroot, so we skip the wrapper
-# script and the entire VM build pipeline.
+# only matter on macOS; Linux hosts use @cuda for the Orin, so we skip
+# the entire VM build pipeline.
 _HOST_IS_DARWIN = "@platforms//os:osx" in HOST_CONSTRAINTS
 
 # ---------------------------------------------------------------------------
-# x86_64: Debian sysroot ships CUDA 11.8 under /usr/lib/cuda and /usr/bin.
+# Linux hosts, for any target with a GPU: CUDA 13.2 from @cuda, whose tools
+# (x86_64 or sbsa) match the exec platform.
 # ---------------------------------------------------------------------------
 
-filegroup(
-    name = "x86_64_files",
-    srcs = [
-        "@amd64_debian_sysroot//:usr/bin/ptxas",
-        "@amd64_debian_sysroot//:usr/lib/cuda/bin/x86_64-unknown-linux-gnu-fatbinary",
-        "@amd64_debian_sysroot//:usr/lib/cuda/nvvm/libdevice/libdevice.10.bc",
-    ],
-)
-
 cuda_toolkit_info(
-    name = "x86_64_toolkit_info",
-    bin2c = "@rules_cuda//cuda/dummy:bin2c",
-    fatbinary = "@amd64_debian_sysroot//:usr/lib/cuda/bin/x86_64-unknown-linux-gnu-fatbinary",
-    libdevice = "@amd64_debian_sysroot//:usr/lib/cuda/nvvm/libdevice/libdevice.10.bc",
-    link_stub = "@rules_cuda//cuda/dummy:link.stub",
-    nvlink = "@rules_cuda//cuda/dummy:nvlink",
+    name = "linux_toolkit_info",
+    bin2c = "@cuda//:bin2c",
+    fatbinary = "@cuda//:fatbinary",
+    # rules_cuda derives --cuda-path from libdevice's grandparent.
+    libdevice = "@cuda//:libdevice.10.bc",
+    link_stub = "@cuda//:link.stub",
+    nvlink = "@cuda//:nvlink",
     path = "",
-    ptxas = "@amd64_debian_sysroot//:usr/bin/ptxas",
-    version = "11.8",
+    ptxas = "@cuda//:ptxas",
+    # NVIDIA ships these tools for Linux only, and has nothing for targets
+    # without a GPU.
+    target_compatible_with = ["@platforms//:incompatible"] if _HOST_IS_DARWIN else ["//tools/platforms/gpu:nvidia"],
+    version = "13.2",
 )
 
 cuda_toolchain_config_clang(
-    name = "x86_64_clang_config",
-    cuda_toolkit = ":x86_64_toolkit_info",
+    name = "linux_clang_config",
+    cuda_toolkit = ":linux_toolkit_info",
+    # NVIDIA ships these tools for Linux only, and has nothing for targets
+    # without a GPU.
+    target_compatible_with = ["@platforms//:incompatible"] if _HOST_IS_DARWIN else ["//tools/platforms/gpu:nvidia"],
     toolchain_identifier = "clang",
 )
 
 cuda_toolchain(
-    name = "x86_64_clang",
-    compiler_files = [":x86_64_files"],
+    name = "linux_clang",
+    compiler_files = [
+        "@cuda//:nvcc_all_files",
+        "@cuda//:nvvm_all_files",
+    ],
     compiler_use_cc_toolchain = True,
-    toolchain_config = ":x86_64_clang_config",
+    # NVIDIA ships these tools for Linux only, and has nothing for targets
+    # without a GPU.
+    target_compatible_with = ["@platforms//:incompatible"] if _HOST_IS_DARWIN else ["//tools/platforms/gpu:nvidia"],
+    toolchain_config = ":linux_clang_config",
 )
 
 toolchain(
-    name = "x86_64_clang_toolchain",
+    name = "linux_clang_toolchain",
+    exec_compatible_with = ["@platforms//os:linux"],
     target_compatible_with = [
-        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
         "//tools/platforms/gpu:nvidia",
     ],
     target_settings = [
         "@rules_cuda//cuda:is_enabled",
         "@rules_cuda//cuda:compiler_is_clang",
     ],
-    toolchain = ":x86_64_clang",
+    toolchain = ":linux_clang",
     toolchain_type = "@rules_cuda//cuda:toolchain_type",
 )
 
 # ---------------------------------------------------------------------------
-# aarch64: Yocto sysroot ships CUDA 12.6 under /usr/local/cuda-12.6.
+# aarch64 on macOS hosts: the Yocto sysroot's own CUDA 13.2 tools, under
+# /usr/local/cuda-13.2, run in a vfkit VM.
 # ---------------------------------------------------------------------------
 
-# Synthetic CUDA root used by the aarch64 toolchain. `cuda_tool_wrapper.sh`
-# is copied to `bin/{ptxas,fatbinary,nvlink,bin2c}` so clang's
-# `--cuda-path=` (which rules_cuda derives from libdevice's location)
-# resolves every tool back to a single wrapper that dispatches by
-# basename. On Linux the wrapper exec()s the real x86_64 binary out of
-# the arm64 sysroot; on Darwin it spawns a one-shot vfkit microvm and
-# runs the tool through Rosetta. The amd64 sysroot is an input because
-# the Darwin path needs its x86_64 libc + dynamic loader inside the VM.
+# Synthetic CUDA root used by the macOS aarch64 toolchain.
+# `cuda_tool_wrapper.sh` is copied to `bin/{ptxas,fatbinary,nvlink,bin2c}`
+# so clang's `--cuda-path=` (which rules_cuda derives from libdevice's
+# location) resolves every tool back to a single wrapper that dispatches
+# by basename: it spawns a one-shot vfkit microvm and runs the sysroot's
+# aarch64 tool there.
 synth_cuda_root(
     name = "aarch64_synth_root",
     bin2c = "synth_root/aarch64/bin/bin2c",
-    cuda_root_subdir = "usr/local/cuda-12.6",
+    cuda_root_subdir = "usr/local/cuda-13.2",
     fatbinary = "synth_root/aarch64/bin/fatbinary",
     libdevice = "synth_root/aarch64/nvvm/libdevice/libdevice.10.bc",
     nvlink = "synth_root/aarch64/bin/nvlink",
     out_subdir = "synth_root/aarch64",
     ptxas = "synth_root/aarch64/bin/ptxas",
-    src_files = "@arm64_debian_sysroot//:cuda_12_6_root",
-    # Darwin needs the vfkit/Rosetta dispatcher in front of every host
-    # tool. On Linux the synth root just hosts a single rename
-    # symlink for fatbinary; bin/ptxas, bin/nvlink, and bin/bin2c
-    # symlink straight to the real x86_64 binaries.
-    wrapper = "cuda_tool_wrapper.sh" if _HOST_IS_DARWIN else None,
+    src_files = "@arm64_debian_sysroot//:cuda_root",
+    target_compatible_with = [] if _HOST_IS_DARWIN else ["@platforms//:incompatible"],
+    wrapper = "cuda_tool_wrapper.sh",
 )
 
 # ---------------------------------------------------------------------------
@@ -112,8 +114,8 @@ synth_cuda_root(
 # inputs plus `tools/cuda/vm/init`.
 # ---------------------------------------------------------------------------
 
-# Alpine kernel version baked into the modloop layout. Bump alongside
-# the Alpine pins in MODULE.bazel and keep tools/cuda/vm/init's
+# Alpine's kernel version, which its initramfs' modules are under. Bump
+# alongside the Alpine pins in MODULE.bazel and keep tools/cuda/vm/init's
 # EXPECTED_KERNEL_VERSION in sync.
 _ALPINE_KERNEL_VERSION = "6.6.134-0-virt"
 
@@ -139,37 +141,10 @@ genrule(
     visibility = ["//visibility:private"],
 )
 
-# Pull `binfmt_misc.ko` out of `modloop-virt` (a squashfs). Alpine's
-# stock initramfs already has fuse/virtiofs, so binfmt_misc is the only
-# module we need to inject. unsquashfs is shelled out from PATH; on
-# macOS it lives in /opt/homebrew/bin (brew install squashfs), on Linux
-# it's in `squashfs-tools`. If we ever need a hermetic version, we can
-# vendor the binary alongside the rest of the vfkit artifacts.
-genrule(
-    name = "vfkit_binfmt_misc_ko",
-    srcs = ["@alpine_aarch64_modloop_virt//file:modloop-virt"],
-    outs = ["vm/_cache/binfmt_misc.ko"],
-    cmd = " && ".join([
-        "export PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$$PATH",
-        "if ! command -v unsquashfs >/dev/null; then echo 'unsquashfs not found in PATH (install squashfs-tools or brew install squashfs)'; exit 1; fi",
-        "tmp=$$(mktemp -d)",
-        "trap \"rm -rf $$tmp\" EXIT",
-        "unsquashfs -d $$tmp/sq -no-progress " +
-        "$(execpath @alpine_aarch64_modloop_virt//file:modloop-virt) " +
-        "modules/" + _ALPINE_KERNEL_VERSION +
-        "/kernel/fs/binfmt_misc.ko >/dev/null",
-        "cp $$tmp/sq/modules/" + _ALPINE_KERNEL_VERSION +
-        "/kernel/fs/binfmt_misc.ko $@",
-    ]),
-    target_compatible_with = [] if _HOST_IS_DARWIN else ["@platforms//:incompatible"],
-    visibility = ["//visibility:private"],
-)
-
 genrule(
     name = "vfkit_initramfs",
     srcs = [
         "@alpine_aarch64_initramfs_virt//file:initramfs-virt",
-        ":vfkit_binfmt_misc_ko",
         "vm/init",
     ],
     outs = ["vm/_cache/initramfs-aos.cpio.gz"],
@@ -178,7 +153,6 @@ genrule(
         "--input $(execpath @alpine_aarch64_initramfs_virt//file:initramfs-virt)",
         "--init $(execpath vm/init)",
         "--kernel-version " + _ALPINE_KERNEL_VERSION,
-        "--module fs/binfmt_misc.ko=$(execpath :vfkit_binfmt_misc_ko)",
         "--output $@",
     ]),
     target_compatible_with = [] if _HOST_IS_DARWIN else ["@platforms//:incompatible"],
@@ -200,11 +174,7 @@ filegroup(
     srcs = [
         ":aarch64_synth_root",
         ":vfkit_cache_files",
-    ] + ([
-        # x86_64 dynamic loader + libc, needed inside the vfkit VM
-        # when the Darwin wrapper runs the host tools through Rosetta.
-        "@amd64_debian_sysroot//:libc6-filegroup",
-    ] if _HOST_IS_DARWIN else []),
+    ] if _HOST_IS_DARWIN else [],
 )
 
 cuda_toolkit_info(
@@ -215,13 +185,13 @@ cuda_toolkit_info(
     # `--cuda-path=` from libdevice's grandparent dir, and clang's CUDA
     # driver looks for bin/ptxas + bin/fatbinary alongside it. The
     # synth root symlinks include/ and nvvm/ back to the real sysroot
-    # so headers and libdevice still come from CUDA 12.6.
+    # so headers and libdevice still come from CUDA 13.2.
     libdevice = "synth_root/aarch64/nvvm/libdevice/libdevice.10.bc",
     link_stub = "@rules_cuda//cuda/dummy:link.stub",
     nvlink = "synth_root/aarch64/bin/nvlink",
     path = "",
     ptxas = "synth_root/aarch64/bin/ptxas",
-    version = "12.6",
+    version = "13.2",
 )
 
 cuda_toolchain_config_clang(
@@ -239,6 +209,7 @@ cuda_toolchain(
 
 toolchain(
     name = "aarch64_clang_toolchain",
+    exec_compatible_with = ["@platforms//os:osx"],
     target_compatible_with = [
         "@platforms//cpu:arm64",
         "//tools/platforms/gpu:nvidia",

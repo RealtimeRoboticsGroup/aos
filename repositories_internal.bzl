@@ -128,15 +128,6 @@ filegroup(
         url = "https://realtimeroboticsgroup.org/build-dependencies/2021-10-03_superstructure_shoot_balls.tar.gz",
     )
 
-def com_github_nvidia_cccl_repo():
-    http_archive(
-        name = "com_github_nvidia_cccl",
-        build_file = "@aos//third_party/cccl:cccl.BUILD",
-        sha256 = "38160c628a9e32b7cd55553f299768f72b24074cc9c1a993ba40a177877b3421",
-        strip_prefix = "cccl-931dc6793482c61edbc97b7a19256874fd264313",
-        url = "https://github.com/NVIDIA/cccl/archive/931dc6793482c61edbc97b7a19256874fd264313.zip",
-    )
-
 def arm_frc_linux_gnueabi_repo_repo():
     http_archive(
         name = "arm_frc_linux_gnueabi_repo",

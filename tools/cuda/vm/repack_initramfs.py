@@ -3,7 +3,7 @@
 handful of kernel modules dropped in.
 
 The bazel CudaCompile actions on Darwin boot a vfkit microvm using
-this initramfs to run the x86_64 CUDA host tools under Rosetta. The
+this initramfs to run the Orin sysroot's aarch64 CUDA tools. The
 inputs to that boot need to be byte-for-byte deterministic so that
 their sha256 doesn't drift across re-publishes on the mirror.
 

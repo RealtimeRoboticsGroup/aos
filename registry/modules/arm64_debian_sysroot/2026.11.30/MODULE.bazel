@@ -1,0 +1,6 @@
+module(
+    name = "arm64_debian_sysroot",
+    version = "2026.11.30",
+    compatibility_level = 1,
+)
+bazel_dep(name = "rules_cc", version = "0.1.1")

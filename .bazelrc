@@ -25,6 +25,11 @@ build --strip=never
 
 build --noincompatible_disable_nocopts
 
+# Rust mangles its allocator shim symbols with a hash specific to each rustc,
+# which a C allocator library can't define.  Take them from an empty Rust
+# staticlib instead, so C++ binaries that link Rust resolve them.
+build --@rules_rust//rust/settings:experimental_use_allocator_libraries_with_mangled_symbols=true
+
 # Use the malloc we want.
 build --custom_malloc=//tools/cpp:malloc
 
@@ -237,8 +242,8 @@ common --@rules_cuda//cuda:runtime=//third_party:cudart
 build --@rules_cuda//cuda:archs=sm_75;sm_86
 build:arm64 --@rules_cuda//cuda:archs=sm_87
 
-# Clang 21 only marks CUDA up to 12.5 as fully supported; the Orin sysroot
-# ships 12.6, so silence the "partially supported" warning to match what the
+# Clang only marks CUDA up to 12.x as fully supported; the Orin sysroot
+# ships 13.2, so silence the "partially supported" warning to match what the
 # old toolchains_llvm "cuda" feature did.
 build --@rules_cuda//cuda:copts=-Wno-unknown-cuda-version
 

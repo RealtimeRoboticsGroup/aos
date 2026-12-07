@@ -14,7 +14,7 @@
 
 #include "nvbufsurface.h"
 
-// libnvjpeg.so implements the libjpeg-8b API with NVIDIA's TEGRA_ACCELERATE
+// libnvmm_jpeg.so implements the libjpeg-9f API with NVIDIA's TEGRA_ACCELERATE
 // extensions.  TEGRA_ACCELERATE (set via local_defines in the BUILD file)
 // selects the extended struct layout that matches the library's ABI.
 extern "C" {

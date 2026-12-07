@@ -15,6 +15,8 @@ bazel_dep(name = "rules_cuda", version = "0.3.0", dev_dependency = True)
 archive_override(
     module_name = "rules_cuda",
     integrity = "sha256-BW9EQVIw+wY6CQqdBgfUNGFn18aNa/9HCVILEyqKj+Q=",
+    patch_strip = 1,
+    patches = ["//third_party:rules_cuda/0001-Allow-patching-redist-components.patch"],
     strip_prefix = "rules_cuda-345dd02d2b64b8a6c138800da3180c9278417ec2",
     urls = ["https://github.com/bazel-contrib/rules_cuda/archive/345dd02d2b64b8a6c138800da3180c9278417ec2.tar.gz"],
 )
@@ -296,8 +298,8 @@ bazel_dep(name = "bazel_iwyu", version = "0.0.4", dev_dependency = True)
 
 bazel_dep(name = "rules_shell", version = "0.8.0")
 
-bazel_dep(name = "amd64_tensorrt", version = "10.9.0", dev_dependency = True)
-bazel_dep(name = "amd64_debian_sysroot", version = "2025.04.20", dev_dependency = True)
+bazel_dep(name = "amd64_tensorrt", version = "10.16.1", dev_dependency = True)
+bazel_dep(name = "amd64_debian_sysroot", version = "2026.11.30", dev_dependency = True)
 
 bazel_dep(name = "rules_rust", version = "0.71.3")
 
@@ -328,8 +330,8 @@ rust.toolchain(
         "armv7-unknown-linux-gnueabihf",
         "aarch64-unknown-linux-gnu",
     ],
-    rustfmt_version = "1.85.0",
-    versions = ["1.85.0"],
+    rustfmt_version = "1.100.1",
+    versions = ["1.100.1"],
 )
 use_repo(rust, "rust_toolchains")
 
@@ -338,8 +340,8 @@ register_toolchains("@rust_toolchains//:all")
 rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
 rust_host_tools.host_tools(
     name = "aos_rust_host_tools",
-    rustfmt_version = "1.85.0",
-    version = "1.85.0",
+    rustfmt_version = "1.100.1",
+    version = "1.100.1",
 )
 use_repo(rust_host_tools, "aos_rust_host_tools")
 
@@ -347,10 +349,9 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 
 # Alpine Linux aarch64 netboot artifacts. These are the upstream raw
 # inputs to the macOS CUDA cross-compile vfkit boot pair; bazel
-# extracts the kernel `Image` from `vmlinuz-virt`, pulls
-# `binfmt_misc.ko` out of `modloop-virt`, and splices the in-repo
-# `tools/cuda/vm/init` plus that .ko into `initramfs-virt` to produce
-# the pair the wrapper boots. All three are rehosted with
+# extracts the kernel `Image` from `vmlinuz-virt`, and splices the
+# in-repo `tools/cuda/vm/init` into `initramfs-virt` to produce the
+# pair the wrapper boots. Both are rehosted with
 # `tools/rehost.sh` so we don't depend on Alpine's CDN at build time.
 ALPINE_NETBOOT_PATH = "dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64/netboot"
 
@@ -366,13 +367,6 @@ http_file(
     downloaded_file_path = "initramfs-virt",
     sha256 = "90f5159c2cbf81b5d6ad7b14a314815589a7077d0e8fa4e8aa0403c3fef458ae",
     urls = ["https://realtimeroboticsgroup.org/build-dependencies/" + ALPINE_NETBOOT_PATH + "/initramfs-virt"],
-)
-
-http_file(
-    name = "alpine_aarch64_modloop_virt",
-    downloaded_file_path = "modloop-virt",
-    sha256 = "3bd7260becc8629d2692261c374256c5478d1667feec7897fe4318152c4ca62b",
-    urls = ["https://realtimeroboticsgroup.org/build-dependencies/" + ALPINE_NETBOOT_PATH + "/modloop-virt"],
 )
 
 http_archive(
@@ -392,7 +386,7 @@ http_archive(
     urls = ["https://github.com/microsoft/Detours/archive/d644ce94e8c7f7f5a31591577c78134ea3ac1fae.tar.gz"],
 )
 
-bazel_dep(name = "arm64_debian_sysroot", version = "2025.10.25", dev_dependency = True)
+bazel_dep(name = "arm64_debian_sysroot", version = "2026.11.30", dev_dependency = True)
 bazel_dep(name = "buildifier_prebuilt", version = "7.3.1", dev_dependency = True)
 bazel_dep(name = "buildozer", version = "8.2.1", dev_dependency = True)
 
@@ -573,6 +567,13 @@ dependencies = use_extension("//aos:extension.bzl", "dependencies")
 use_repo(dependencies, "aos_flatbuffers", "com_github_foxglove_schemas")
 
 bazel_dep(name = "symengine", version = "0.12.0", dev_dependency = True)
+single_version_override(
+    module_name = "symengine",
+    patch_strip = 1,
+    patches = ["//third_party:symengine/0001-Don-t-include-ciso646.patch"],
+    version = "0.12.0",
+)
+
 bazel_dep(name = "gmp", version = "6.3.0.bcr.2", dev_dependency = True)
 
 bazel_dep(name = "aspect_rules_cypress", version = "0.8.0")
@@ -691,7 +692,7 @@ llvm.toolchain(
     },
     stdlib = {
         "darwin-aarch64": "builtin-libc++",
-        "linux-aarch64": "dynamic-stdc++-14.3.0",
+        "linux-aarch64": "dynamic-stdc++-15.3.0",
         "linux-x86_64": "dynamic-stdc++-12",
     },
 )
@@ -752,8 +753,39 @@ use_repo(
     llvm_k8 = "llvm_k8_llvm",
 )
 
+# CUDA 13.2, the Orin's (JetPack 7.2), from NVIDIA's redistributable
+# archives rather than either sysroot: the same toolkit for x86 and the Orin.
+# Its tools are resolved for the exec platform, x86_64 or sbsa (CUDA 13's one
+# Arm build); its headers and runtime are the target's.
+cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain", dev_dependency = True)
+cuda.redist_json(
+    name = "cuda_redist",
+    # clang 22 rejects CCCL 3.2's __host__-only deduction guides; CUDA 13.4's
+    # CCCL has the fix.
+    component_patches = {
+        "cccl": ["@@//third_party:cccl/0001-Fix-string_view-deduction-guides-for-clang-22.patch"],
+    },
+    components = [
+        "cccl",
+        "crt",
+        "cudart",
+        "culibos",
+        # clang's CUDA wrapper header includes curand_mtgp32_kernel.h.
+        "curand",
+        "nvcc",
+        "nvvm",
+    ],
+    platforms = [
+        "linux-sbsa",
+        "linux-x86_64",
+    ],
+    version = "13.2.2",
+)
+cuda.toolkit(name = "cuda")
+use_repo(cuda, "cuda")
+
 register_toolchains(
-    "//tools/cuda:x86_64_clang_toolchain",
+    "//tools/cuda:linux_clang_toolchain",
     "//tools/cuda:aarch64_clang_toolchain",
     "//tools/cuda:no_gpu_clang_toolchain",
     dev_dependency = True,
@@ -787,7 +819,6 @@ use_repo(
     "april_tag_test_image",
     "apriltag_test_bfbs_images",
     "calibrate_multi_cameras_data",
-    "com_github_nvidia_cccl",
     "coral_image_thriftycam_2025",
     "drivetrain_replay",
     "frc2026_field_map_welded",
@@ -851,15 +882,3 @@ mock_external_fbs_repo_extension = use_extension(
     "mock_external_fbs_repo_extension",
 )
 use_repo(mock_external_fbs_repo_extension, "mock_external_fbs_repo")
-
-single_version_override(
-    module_name = "amd64_debian_sysroot",
-    patch_cmds = [
-        # OSX is case insensitive filenames.  Fix up the couple of them which are case sensitive.
-        "rm -f usr/lib/x86_64-linux-gnu/libCharLS.so.2",
-        "ln -s libcharls.so.2.4.1 usr/lib/x86_64-linux-gnu/libCharLS.so.2",
-        "rm -f usr/share/man/man2/_Exit.2.gz usr/share/man/man2/exit.2.gz usr/share/man/man7/pam.7.gz",
-        "rm -f usr/share/terminfo/N/NCR260VT300WPP",
-    ],
-    version = "2025.04.20",
-)

@@ -1,7 +1,7 @@
 #ifndef FRC_ORIN_LINE_FIT_FILTER_H_
 #define FRC_ORIN_LINE_FIT_FILTER_H_
 
-#include <cub/iterator/transform_input_iterator.cuh>
+#include <cub/util_type.cuh>
 #include <cuda/std/tuple>
 
 #include "cuda_runtime.h"
