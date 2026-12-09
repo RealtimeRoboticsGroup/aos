@@ -12,6 +12,7 @@
 #include "frc/orin/line_fit_filter.h"
 #include "frc/orin/points.h"
 #include "frc/orin/threshold.h"
+#include "frc/vision/calibration_generated.h"
 #include "frc/vision/vision_generated.h"
 
 namespace frc::apriltag {
@@ -82,6 +83,35 @@ struct DistCoeffs {
   int num_params;
 };
 
+// Returns calibration's intrinsics in the forms the detector takes.
+// gpu_apriltag and apriltag_benchmark both use these, so the benchmark
+// undistorts the way the robot does.
+inline CameraMatrix GetCameraMatrix(
+    const frc::vision::calibration::CameraCalibration *calibration) {
+  auto intrinsics = calibration->intrinsics();
+  return CameraMatrix{
+      .fx = intrinsics->Get(0),
+      .cx = intrinsics->Get(2),
+      .fy = intrinsics->Get(4),
+      .cy = intrinsics->Get(5),
+  };
+}
+
+inline DistCoeffs GetDistCoeffs(
+    const frc::vision::calibration::CameraCalibration *calibration) {
+  auto dist_coeffs = calibration->dist_coeffs();
+  int num_params = dist_coeffs->size();
+  return DistCoeffs{.k1 = dist_coeffs->Get(0),
+                    .k2 = dist_coeffs->Get(1),
+                    .p1 = dist_coeffs->Get(2),
+                    .p2 = dist_coeffs->Get(3),
+                    .k3 = dist_coeffs->Get(4),
+                    .k4 = (num_params >= 8 ? dist_coeffs->Get(5) : 0.0),
+                    .k5 = (num_params >= 8 ? dist_coeffs->Get(6) : 0.0),
+                    .k6 = (num_params >= 8 ? dist_coeffs->Get(7) : 0.0),
+                    .num_params = num_params};
+}
+
 // GPU based april tag detector.
 class GpuDetector {
  public:
@@ -104,6 +134,18 @@ class GpuDetector {
   const std::vector<QuadCorners> &FitQuads() const;
 
   const zarray_t *Detections() const { return detections_; }
+
+  // Time each GPU stage of the last Detect() took, in pipeline order, measured
+  // between CUDA events.  For benchmarking; the names may change as the
+  // pipeline does.
+  const std::vector<std::pair<std::string_view, float>> &StageTimesMs() const {
+    return stage_times_ms_;
+  }
+  // GPU time from the first to the last event of the last Detect().
+  float GpuTimeMs() const { return gpu_time_ms_; }
+  // Host time spent after the GPU finished (quad filtering and decoding) in
+  // the last Detect().
+  float HostDecodeTimeMs() const { return host_decode_time_ms_; }
 
   // Debug methods to expose internal state for testing.
   void CopyGrayTo(uint8_t *output) const {
@@ -389,6 +431,10 @@ class GpuDetector {
   size_t execution_count_ = 0;
   // True if this is the first detection.
   bool first_ = true;
+
+  std::vector<std::pair<std::string_view, float>> stage_times_ms_;
+  float gpu_time_ms_ = 0;
+  float host_decode_time_ms_ = 0;
 
   // Cached quantities used for tag filtering.
   bool normal_border_ = false;
