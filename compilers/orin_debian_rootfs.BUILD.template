@@ -1,24 +1,24 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-# Pieces of the CUDA 12.6 toolkit shipped inside the Yocto sysroot. Exposed
-# so //tools/cuda can wire them into a rules_cuda toolchain.
+# The Orin's own CUDA 13.2 tools.  macOS hosts run them in a VM; Linux hosts
+# use NVIDIA's from @cuda instead.
 exports_files(
     [
-        "usr/local/cuda-12.6/bin/aarch64-unknown-linux-gnu-fatbinary",
-        "usr/local/cuda-12.6/bin/bin2c",
-        "usr/local/cuda-12.6/bin/nvlink",
-        "usr/local/cuda-12.6/bin/ptxas",
-        "usr/local/cuda-12.6/nvvm/libdevice/libdevice.10.bc",
+        "usr/local/cuda-13.2/bin/bin2c",
+        "usr/local/cuda-13.2/bin/fatbinary",
+        "usr/local/cuda-13.2/bin/nvlink",
+        "usr/local/cuda-13.2/bin/ptxas",
+        "usr/local/cuda-13.2/nvvm/libdevice/libdevice.10.bc",
     ],
     visibility = ["//visibility:public"],
 )
 
-# Everything under the CUDA 12.6 toolkit root, so //tools/cuda can build
+# Everything under the CUDA 13.2 toolkit root, so //tools/cuda can build
 # a synthetic CUDA root that mirrors include/, nvvm/, and lib/ while
-# replacing the x86_64 host tools in bin/ with wrappers.
+# replacing the tools in bin/ with wrappers that run them in a VM.
 filegroup(
-    name = "cuda_12_6_root",
-    srcs = glob(["usr/local/cuda-12.6/**"]),
+    name = "cuda_root",
+    srcs = glob(["usr/local/cuda-13.2/**"]),
     visibility = ["//visibility:public"],
 )
 
@@ -70,27 +70,65 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-# NVIDIA's TEGRA_ACCELERATE build of libjpeg-8b, which drives the NVJPG
+# NVIDIA's TEGRA_ACCELERATE build of libjpeg-9f, which drives the NVJPG
 # engine.  Consumers must compile with -DTEGRA_ACCELERATE to get the
-# matching struct layout.
+# matching struct layout.  (L4T R36 and earlier shipped this as libnvjpeg.so
+# with libjpeg-8b headers; in R39 libnvjpeg.so is CUDA's unrelated nvJPEG.)
 cc_library(
     name = "nvjpeg",
     srcs = [
-        "usr/lib/libnvjpeg.so",
+        "usr/lib/libnvmm_jpeg.so",
     ],
     hdrs = glob(
-        include = ["usr/include/libjpeg-8b/*.h"],
+        include = ["usr/include/libjpeg-9f/*.h"],
     ),
-    includes = ["usr/include/libjpeg-8b/"],
+    includes = ["usr/include/libjpeg-9f/"],
+    visibility = ["//visibility:public"],
+)
+
+# NvSciBuf and NvSciSync: NVIDIA's buffer and fence sharing between engines,
+# which NvMedia uses for its output surfaces and completion fences.
+cc_library(
+    name = "nvscibuf",
+    srcs = [
+        "usr/lib/libnvscibuf.so.1",
+    ],
+    hdrs = [
+        "usr/include/nvscibuf.h",
+        "usr/include/nvscierror.h",
+    ],
     visibility = ["//visibility:public"],
 )
 
 cc_library(
-    name = "cudart",
+    name = "nvscisync",
     srcs = [
-        "usr/lib/libcuda.so.1.1",
-        "usr/local/cuda-11.8/lib/libcudart.so.11.0",
+        "usr/lib/libnvscisync.so.1",
     ],
+    hdrs = [
+        "usr/include/nvscisync.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [":nvscibuf"],
+)
+
+# NvMedia's image JPEG decoder (IJPD), which takes the NVJPG engine to
+# decode on as an argument.  The image ships the library but not its header.
+cc_library(
+    name = "nvmedia_ijpd",
+    srcs = [
+        "usr/lib/libnvmedia_ijpd_sci.so",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":nvscibuf",
+        ":nvscisync",
+    ],
+)
+
+alias(
+    name = "cudart",
+    actual = ":cudart-13.2",
     visibility = ["//visibility:public"],
 )
 
@@ -98,8 +136,8 @@ cc_library(
     name = "tensorrt",
     visibility = ["//visibility:public"],
     deps = [
-        ":tensorrt-core-dev-headers",
-        ":usr_lib_libnvinfer.so.10.3.0-lib",
+        ":libnvinfer-dev-headers",
+        ":usr_lib_libnvinfer.so.10.16.2-lib",
     ],
 )
 

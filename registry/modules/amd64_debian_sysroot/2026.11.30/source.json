@@ -1,0 +1,7 @@
+{
+    "url": "https://realtimeroboticsgroup.org/build-dependencies/2026-11-30-bookworm-amd64-nvidia-rootfs.tar.zst",
+    "integrity": "sha256-nuAwOb/0gG3pYSw3RveBOsIvxrWm66duMWHCz8RAz/Y=",
+    "overlay": {
+        "BUILD.bazel": "sha256-QoFr8zYteiI5U3BkAmeaYaDCULToYBlj7bsfdd52m+0="
+    }
+}

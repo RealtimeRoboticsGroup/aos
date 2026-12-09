@@ -104,6 +104,11 @@ int GetCurrentThreadRealtimePriority() { return fake_rt_priority; }
 
 int GetCurrentThreadSchedulingPolicy() { return fake_rt_policy; }
 
+void FatalUnsetFakeRealtimePriority() {
+  fake_rt_priority = 0;
+  fake_rt_policy = SCHED_OTHER;
+}
+
 namespace {
 
 static void *(__cdecl *original_malloc)(size_t) = nullptr;

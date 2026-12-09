@@ -1,0 +1,8 @@
+{
+  "channels": [
+    {
+      "name": "/other",
+      "type": ".aos.bar"
+    }
+  ]
+}

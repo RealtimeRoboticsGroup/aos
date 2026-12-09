@@ -68,6 +68,20 @@ class TransformOutputIterator {
     return Reference(ptr + num, convert_op);
   }
 
+  // addition, which CUB 3's DeviceSelect uses to offset its output
+  template <typename Distance>
+  __host__ __device__ __forceinline__ self_type operator+(Distance n) const {
+    self_type retval = *this;
+    retval.ptr += n;
+    return retval;
+  }
+
+  template <typename Distance>
+  __host__ __device__ __forceinline__ self_type &operator+=(Distance n) {
+    ptr += n;
+    return *this;
+  }
+
   // equal to
   __host__ __device__ __forceinline__ bool operator==(
       const TransformOutputIterator &rhs) const {

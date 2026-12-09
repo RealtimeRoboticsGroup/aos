@@ -20,10 +20,19 @@ build:linux --host_platform=//tools/platforms:linux_x86
 # macOS ARM64 (Apple Silicon) platform configuration
 build:macos --host_platform=//tools/platforms:darwin_arm64
 
+# Build optimized by default.  The code we run is optimized, and libstdc++ 15
+# enables assertions otherwise, which CUDA device code can't link.
+build --compilation_mode=opt
+
 # Always include debug information in the non-.stripped binaries.
 build --strip=never
 
 build --noincompatible_disable_nocopts
+
+# Rust mangles its allocator shim symbols with a hash specific to each rustc,
+# which a C allocator library can't define.  Take them from an empty Rust
+# staticlib instead, so C++ binaries that link Rust resolve them.
+build --@rules_rust//rust/settings:experimental_use_allocator_libraries_with_mangled_symbols=true
 
 # Use the malloc we want.
 build --custom_malloc=//tools/cpp:malloc
@@ -180,8 +189,7 @@ common:linux --registry=https://bcr.bazel.build
 common:macos --registry=file://%workspace%/registry
 common:macos --registry=https://bcr.bazel.build
 # Windows hosts get both registry paths injected by tools/bazel.bat at runtime.
-# TODO(austin): Finish this migration...  Remove workspace support when users are done.
-common --noenable_workspace --noincompatible_disallow_empty_glob
+common --noincompatible_disallow_empty_glob
 
 # Disable warnings about using directories in Bazel.
 startup --host_jvm_args=-DBAZEL_TRACK_SOURCE_DIRECTORIES=1
@@ -238,8 +246,8 @@ common --@rules_cuda//cuda:runtime=//third_party:cudart
 build --@rules_cuda//cuda:archs=sm_75;sm_86
 build:arm64 --@rules_cuda//cuda:archs=sm_87
 
-# Clang 21 only marks CUDA up to 12.5 as fully supported; the Orin sysroot
-# ships 12.6, so silence the "partially supported" warning to match what the
+# Clang only marks CUDA up to 12.x as fully supported; the Orin sysroot
+# ships 13.2, so silence the "partially supported" warning to match what the
 # old toolchains_llvm "cuda" feature did.
 build --@rules_cuda//cuda:copts=-Wno-unknown-cuda-version
 
@@ -262,6 +270,9 @@ common:running_in_ci --repo_env=AOS_PIP_TRUSTED_HOST=--trusted-host=realtimerobo
 # build when a blob referenced under --remote_download_outputs=minimal has
 # vanished.  Matches the bazel 8.5 default; pinned so it stays that way.
 common:running_in_ci --experimental_remote_cache_eviction_retries=5
+# Building runfiles trees for hundreds of tests takes a lot of CI's time, and
+# tests find their runfiles through the manifest without them.
+test:running_in_ci --enable_runfiles=false
 
 import %workspace%/.bazelrc_autodetection
 

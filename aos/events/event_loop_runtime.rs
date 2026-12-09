@@ -158,7 +158,7 @@ pub unsafe fn check_error(error: *mut aos_error_t) {
 /// An abstraction for objects which hold an `aos::EventLoop` from Rust code.
 ///
 /// If you have an `aos::EventLoop` provided from C++ code, don't use this, just call
-/// [`EventLoopRuntime.new`] directly.
+/// [`EventLoopRuntime::new`] directly.
 ///
 /// # Safety
 ///
@@ -188,14 +188,14 @@ pub struct EventLoopRuntimeHolder<T: EventLoopHolder> {
 
 impl<T: EventLoopHolder> EventLoopRuntimeHolder<T> {
     /// Creates a new [`EventLoopRuntime`] and runs an initialization function on it. This is a
-    /// safe wrapper around [`EventLoopRuntime.new`] (although see [`EventLoopHolder`]'s safety
+    /// safe wrapper around [`EventLoopRuntime::new`] (although see [`EventLoopHolder`]'s safety
     /// requirements, part of them are just delegated there).
     ///
     /// If you have an `aos::EventLoop` provided from C++ code, don't use this, just call
-    /// [`EventLoopRuntime.new`] directly.
+    /// [`EventLoopRuntime::new`] directly.
     ///
     /// All setup of the runtime must be performed with `fun`, which is called before this function
-    /// returns. `fun` may create further objects to use in async functions via [`EventLoop.spawn`]
+    /// returns. `fun` may create further objects to use in async functions via [`EventLoopRuntime::spawn`]
     /// etc, but it is the only place to set things up before the EventLoop is run.
     ///
     /// `fun` cannot capture things outside of the event loop, because the event loop might outlive
@@ -268,7 +268,7 @@ pub struct EventLoopRuntime<'event_loop> {
 impl<'event_loop> EventLoopRuntime<'event_loop> {
     /// Creates a new runtime for the underlying event loop.
     ///
-    /// Consider using [`EventLoopRuntimeHolder.new`] instead, if you're working with an
+    /// Consider using [`EventLoopRuntimeHolder::new`] instead, if you're working with an
     /// `aos::EventLoop` owned (indirectly) by Rust code or using [`EventLoopRuntime::with`] as a
     /// safe alternative.
     ///

@@ -321,7 +321,10 @@ table Configuration {
   // List of applications.
   applications:[Application] (id: 2);
   // List of imports.  Imports are loaded first, and then this configuration
-  // is merged into them.
+  // is merged into them.  An import is either a path relative to the
+  // importing file or a Bazel label: //package:file.json is in the importing
+  // file's repository, and @repo//package:file.json is in repo, which must
+  // appear in the deps of the aos_config or of one of its deps.
   imports:[string] (id: 3);
 
   // Length of the channels in nanoseconds.  Every channel will have enough

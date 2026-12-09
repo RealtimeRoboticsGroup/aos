@@ -1,6 +1,7 @@
 #ifndef AOS_EVENTS_PONG_LIB_H_
 #define AOS_EVENTS_PONG_LIB_H_
 
+#include "aos/application_interface/application.h"
 #include "aos/events/event_loop.h"
 #include "aos/testing/ping_pong/ping_static.h"
 #include "aos/testing/ping_pong/pong_static.h"
@@ -8,8 +9,13 @@
 namespace aos {
 
 // Class which replies to a Ping message with a Pong message immediately.
-class Pong {
+class Pong : public aos::AosApplication {
  public:
+  static Result<std::unique_ptr<AosApplication>> Create(
+      EventLoop *const event_loop) {
+    return std::make_unique<Pong>(event_loop);
+  }
+
   Pong(EventLoop *event_loop);
 
   void set_quiet(bool quiet) { quiet_ = quiet; }

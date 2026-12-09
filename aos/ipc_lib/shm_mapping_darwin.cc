@@ -41,11 +41,17 @@ std::string PosixShmName(std::string_view path) {
 
 void *MapShm(std::string_view path, size_t size,
              std::filesystem::perms permissions, bool writable) {
-  bool use_posix_shm = UsesPosixShm(path);
+  const bool use_posix_shm = UsesPosixShm(path);
+  const long page_size = SystemPageSize();
 
   int fd = -1;
   bool created = false;
   std::string path_str(path);
+
+  // ftruncate() rounds a POSIX shared memory object up to whole pages, so
+  // that is the size to expect.
+  const size_t expected_size =
+      use_posix_shm ? (size + page_size - 1) / page_size * page_size : size;
 
   if (use_posix_shm) {
     const std::string posix_shm_name = PosixShmName(path);
@@ -112,7 +118,7 @@ void *MapShm(std::string_view path, size_t size,
       ABSL_PCHECK(fstat(fd, &st) == 0);
     }
   }
-  ABSL_CHECK_EQ(static_cast<size_t>(st.st_size), size)
+  ABSL_CHECK_EQ(static_cast<size_t>(st.st_size), expected_size)
       << ": Size of " << path_str
       << " doesn't match expected size of backing queue file.";
 
@@ -121,7 +127,6 @@ void *MapShm(std::string_view path, size_t size,
   ABSL_PCHECK(data != MAP_FAILED);
   ABSL_PCHECK(close(fd) == 0);
 
-  const long page_size = SystemPageSize();
   if (writable) {
     PageFaultDataWrite(static_cast<char *>(data), size, page_size);
   } else {

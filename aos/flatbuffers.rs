@@ -19,11 +19,11 @@ use flatbuffers::{
 /// # Safety
 ///
 /// Implementors of this trait must return a slice with the same contents every time
-/// [`AsRef.as_ref`] is called without any intervening mutable access to the object. In other words,
+/// [`AsRef::as_ref`] is called without any intervening mutable access to the object. In other words,
 /// types implementing this trait must have exclusive ownership of the underlying storage, and not
 /// do anything unusal like returning different pieces of storage each time.
 ///
-/// Note that the slice is not required to have the same address each time [`AsRef.as_ref`] is
+/// Note that the slice is not required to have the same address each time [`AsRef::as_ref`] is
 /// called, just the same contents. This means types using inline storage can implement this trait
 /// without needing pinning.
 pub unsafe trait FlatbufferStorage: AsRef<[u8]> {}
@@ -39,9 +39,9 @@ unsafe impl FlatbufferStorage for &[u8] {}
 // SAFETY: The array is its own storage.
 unsafe impl<const N: usize> FlatbufferStorage for [u8; N] {}
 
-/// A type to wrap buffers returned from [`FlatBufferBuilder.collapse`].
+/// A type to wrap buffers returned from [`FlatBufferBuilder::collapse`].
 ///
-/// See [`Flatbuffer.finish_minimal_and_collapse`] for an easy way to make use of this.
+/// See [`MaybePrefixedFlatbuffer::finish_minimal_and_collapse`] for an easy way to make use of this.
 #[derive(Clone)]
 pub struct CollapsedFlatBufferBuilder(pub Vec<u8>, pub usize);
 

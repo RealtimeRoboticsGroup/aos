@@ -350,6 +350,17 @@ cc_library(
     hdrs = [
         "realtime.h",
     ],
+    # The malloc hooks read a thread_local.  In a shared library, as in tests,
+    # x86-64 reads one through __tls_get_addr by default, which after a dlopen()
+    # of a library with TLS grows the thread's TLS with malloc() and free(),
+    # landing back in the hooks until the stack runs out.  TLS descriptors read
+    # it at a fixed offset when the library is loaded with the program, without
+    # a call, and still let it be dlopen()ed, as Python does.  aarch64 uses
+    # them already.
+    copts = select({
+        "//tools:x86_64_linux": ["-mtls-dialect=gnu2"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         ":sanitizers",
@@ -441,6 +452,7 @@ cc_library(
         "//aos/ipc_lib:index",
         "//aos/network:team_number",
         "//aos/util:file",
+        "//aos/util:status",
         "@com_google_absl//absl/container:btree",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
@@ -669,6 +681,8 @@ cc_test(
         "configuration_test.cc",
     ],
     data = [
+        "//aos/testdata:label_import_config",
+        "//aos/testdata:repository_import_config",
         "//aos/testdata:test_configs",
         "//aos/testing/ping_pong:ping_fbs_reflection_out",
         "//aos/testing/ping_pong:pingpong_config",
@@ -713,6 +727,7 @@ cc_test(
         "//aos/testing:googletest",
         "//aos/testing:path",
         "//aos/util:file",
+        "//aos/util:status",
         "@com_google_absl//absl/container:btree",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",

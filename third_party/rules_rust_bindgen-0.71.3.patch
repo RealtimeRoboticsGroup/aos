@@ -12,10 +12,7 @@ parse, so clang warns "argument unused during compilation" for each one.  Add
 Finally, the generated bindings target carries CcInfo, so it belongs in the
 rust_library's link_deps rather than deps, which rules_rust now warns about.
 
-None of this is fixed upstream as of rules_rust main.  rules_rust_bindgen-0.63.0.patch
-carries the first two fixes; the link_deps one does not apply there because
-rust_library only grew that attribute after 0.63.0 (and that release does not
-warn).
+None of this is fixed upstream as of rules_rust main.
 
 --- a/private/bindgen.bzl
 +++ b/private/bindgen.bzl

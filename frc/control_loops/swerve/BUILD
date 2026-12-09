@@ -270,6 +270,10 @@ py_test(
     data = [":cpp_dynamics.so"],
     env = {
         "JAX_PLATFORMS": "cuda",
+        # JAX takes 75% of the GPU's memory up front by default, so a second
+        # copy of this test on the GPU, like in another of CI's containers,
+        # runs out.  Allocate as needed instead.
+        "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
     },
     main = "physics_test.py",
     tags = [

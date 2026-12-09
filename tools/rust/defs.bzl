@@ -8,8 +8,6 @@ load(
     _rust_test = "rust_test",
 )
 
-_IS_BZLMOD = "+" in str(Label("@rules_rust//rust:defs.bzl"))
-
 def rust_doc_test(tags = [], **kwargs):
     # TODO(james): Attempting to execute this remotely results
     # in complaints about overly large files.
@@ -66,11 +64,6 @@ def rust_library(
             doctest_params[param[8:]] = value
         else:
             params[param] = value
-
-    if not _IS_BZLMOD:
-        if "link_deps" in params:
-            link_deps = params.pop("link_deps")
-            params["deps"] = params.get("deps", []) + link_deps
 
     _rust_library(
         name = name,

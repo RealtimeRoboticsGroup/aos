@@ -1,0 +1,35 @@
+{
+  "channels": [
+    {
+      "name": "/foo",
+      "type": ".aos.bar",
+      "max_size": 5
+    },
+    {
+      "name": "/foo2",
+      "type": ".aos.bar"
+    }
+  ],
+  "applications": [
+    {
+      "name": "app1"
+    },
+    {
+      "name": "app2"
+    }
+  ],
+  "maps": [
+    {
+      "match": {
+        "name": "/batman"
+      },
+      "rename": {
+        "name": "/foo"
+      }
+    }
+  ],
+  "imports": [
+    "//aos/testdata:config2.json"
+  ],
+  "channel_storage_duration": 973
+}

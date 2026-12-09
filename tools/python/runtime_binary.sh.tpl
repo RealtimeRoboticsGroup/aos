@@ -71,14 +71,16 @@ PYTHON_BIN="${BASE_PATH}/bin/python3"
 # Locate the sysroot directory
 SYSROOT_DIR="${BASE_PATH}/../${SYSROOT_DIR_NAME}"
 
-LD_LIBRARY_PATH=":${BASE_PATH}/lib"
-LD_LIBRARY_PATH+=":${SYSROOT_DIR}/lib/x86_64-linux-gnu/"
-LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/"
-LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/"
-LD_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/gvfs/"
+# Python's library path, passed to the loader below.  Not LD_LIBRARY_PATH,
+# which stays exported if the caller's environment has it set.
+PYTHON_LIBRARY_PATH="${BASE_PATH}/lib"
+PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/lib/x86_64-linux-gnu/"
+PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/"
+PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/"
+PYTHON_LIBRARY_PATH+=":${SYSROOT_DIR}/usr/lib/x86_64-linux-gnu/gvfs/"
 
 if [[ -e "${BASE_PATH}/../${NCCL_DIR_NAME}" ]]; then
-  LD_LIBRARY_PATH+=":${BASE_PATH}/../${NCCL_DIR_NAME}/site-packages/nvidia/nccl/lib/"
+  PYTHON_LIBRARY_PATH+=":${BASE_PATH}/../${NCCL_DIR_NAME}/site-packages/nvidia/nccl/lib/"
 fi
 
 # Locate the runfiles directory and find any bundled NVIDIA CUDA/cuDNN components.
@@ -102,7 +104,7 @@ setup_cuda_environment() {
       for subpkg in "${pkg_path}"/*; do
         if [[ -d "${subpkg}" ]]; then
           if [[ -d "${subpkg}/lib" ]]; then
-            LD_LIBRARY_PATH="${subpkg}/lib:${LD_LIBRARY_PATH}"
+            PYTHON_LIBRARY_PATH="${subpkg}/lib:${PYTHON_LIBRARY_PATH}"
           fi
           if [[ -d "${subpkg}/bin" ]]; then
             PATH="${subpkg}/bin:${PATH}"
@@ -135,8 +137,16 @@ setup_cuda_environment() {
 }
 
 setup_cuda_environment
-export LD_LIBRARY_PATH
 
 # Prevent Python from importing the host's installed packages.
-ln -sf "$PYTHON_BIN" "$(dirname $0)/python3"
-exec "$(dirname $0)/python3" "$@"
+readonly PYTHON_LINK="$(dirname "$0")/python3"
+ln -sf "$PYTHON_BIN" "${PYTHON_LINK}"
+
+# Run Python on the sysroot's dynamic loader, with the library path for
+# Python alone.  Host programs (ln above, and whatever Python runs) must not
+# see the sysroot's glibc: loading it on the host's loader aborts ("stack
+# smashing detected") whenever the host's glibc is a different version.  The
+# runtime carries the sysroot's glibc, so its loader is always there.
+exec "${SYSROOT_DIR}/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+  --library-path "${PYTHON_LIBRARY_PATH}" \
+  --argv0 "${PYTHON_LINK}" "${PYTHON_LINK}" "$@"

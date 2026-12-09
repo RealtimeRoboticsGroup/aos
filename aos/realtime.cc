@@ -326,6 +326,8 @@ extern "C" void aos_FatalUnsetRealtimePriority() {
     param.sched_priority = 0;
     sched_setscheduler(0, SCHED_OTHER, &param);
   }
+#else
+  FatalUnsetFakeRealtimePriority();
 #endif
 
   SetIsRealtime(false);

@@ -1,0 +1,38 @@
+# TensorRT for x86, from NVIDIA's tarball for CUDA 13.2, trimmed to trtexec,
+# the headers and the shared libraries (without the builder's resources for
+# Windows targets).
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+cc_library(
+    name = "tensorrt",
+    srcs = [
+        "lib/libnvinfer.so.10.16.1",
+    ],
+    hdrs = glob(["include/**"]),
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+)
+
+# For converting ONNX models to engines.
+sh_binary(
+    name = "trtexec",
+    srcs = ["trtexec.sh"],
+    data = [
+        "bin/trtexec",
+    ] + glob(["lib/*.so*"]),
+    visibility = ["//visibility:public"],
+)
+
+# trtexec has no RUNPATH, so point it at lib/ in its runfiles.
+write_file(
+    name = "trtexec_sh",
+    out = "trtexec.sh",
+    content = [
+        "#!/bin/bash",
+        'tensorrt="${RUNFILES_DIR:-$0.runfiles}/' + repo_name() + '"',
+        'LD_LIBRARY_PATH="${tensorrt}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" exec "${tensorrt}/bin/trtexec" "$@"',
+    ],
+    is_executable = True,
+)

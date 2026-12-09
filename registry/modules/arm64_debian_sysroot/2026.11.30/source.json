@@ -1,0 +1,7 @@
+{
+    "url": "https://realtimeroboticsgroup.org/build-dependencies/2026-11-30-wrynose-arm64-nvidia-rootfs.tar.zst",
+    "integrity": "sha256-U2EwMyyVScK7A/Btq+psVWJmj+1SPc94D6WNIsNNbEs=",
+    "overlay": {
+        "BUILD.bazel": "sha256-YHA4ADT5lW1vDTHDdb4lCzUJ4f+K1dy4WhwN3Vo2Sdw="
+    }
+}

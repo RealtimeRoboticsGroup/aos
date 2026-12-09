@@ -12,6 +12,7 @@ from absl import logging
 import re
 import os
 import shlex
+import stat
 import subprocess
 import apt_pkg
 import sys
@@ -91,7 +92,13 @@ def scoped_tmpdir_tegraflash_rootfs(image):
         ],
                        check=True)
 
-        yield os.path.join(extracted_tegraflash, 'demo-image-base.ext4')
+        # meta-tvs names the root filesystem after its type: .xfs when the
+        # build creates the xfs image itself, .ext4 from to_xfs.py and earlier.
+        for name in ('demo-image-base.xfs', 'demo-image-base.ext4'):
+            rootfs = os.path.join(extracted_tegraflash, name)
+            if os.path.exists(rootfs):
+                break
+        yield rootfs
 
 
 @contextlib.contextmanager
@@ -102,15 +109,140 @@ def scoped_tmpdir_tarball(image):
     """
     with tempfile.TemporaryDirectory() as tempdir:
         logging.info(f'Extracting original image to {tempdir}')
-        subprocess.run([
-            "tar",
-            "xf",
-            image,
-            "-C",
-            tempdir,
-        ], check=True)
+        subprocess.run(
+            [
+                "tar",
+                "xf",
+                image,
+                "-C",
+                tempdir,
+                # Device nodes take root to make, and nothing reads them.
+                "--exclude=./dev/*",
+            ],
+            check=True)
 
         yield tempdir
+
+
+def check_case_collisions(tarball):
+    """Fails if two paths in tarball differ only in case or normalization.
+
+    macOS's filesystem is case-insensitive and normalizes Unicode, so it
+    holds only one of them, and Bazel there gets a different sysroot (or, for
+    a link to its other spelling, a link to itself).
+    """
+    listing = subprocess.run(
+        ["tar", "-tf", tarball] +
+        (["-I", "zstd -d --long=31"] if tarball.endswith(".zst") else []),
+        check=True,
+        stdout=subprocess.PIPE).stdout.decode("utf-8", "surrogateescape")
+    spellings = {}
+    for path in listing.splitlines():
+        path = path.removeprefix("./").rstrip("/")
+        key = unicodedata.normalize("NFD", path).casefold()
+        spellings.setdefault(key, set()).add(path)
+    collisions = sorted(
+        sorted(paths) for paths in spellings.values() if len(paths) > 1)
+    if collisions:
+        print(
+            f"ERROR: {tarball} has paths which differ only in case, which "
+            "macOS can't hold both of; leave one of each out:",
+            file=sys.stderr)
+        for paths in collisions:
+            print("  " + "  ".join(paths), file=sys.stderr)
+        sys.exit(1)
+
+
+def fix_sysroot_links(root, trees, allow_dangling, sudo=[]):
+    """Makes a sysroot's trees safe for Bazel to take as directory inputs.
+
+    Bazel follows the links inside a directory input, on the host, and
+    refuses one which dangles or which reaches anything but files and
+    directories.  So this rewrites absolute links, which would point into the
+    host, as relative ones, and deletes the links in trees which dangle or
+    lead to a special file, like units masked by linking them to /dev/null.
+    It fails, before deleting anything, if one is outside of allow_dangling,
+    or if a tree holds anything else Bazel refuses: a special file, a link
+    out of the sysroot, or a loop.
+
+    Reads root as this user, and changes it with sudo prepended, for a
+    sysroot owned by root.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                continue
+            target = os.readlink(path)
+            if not target.startswith("/"):
+                continue
+            relative = os.path.relpath(os.path.join(root, target.lstrip("/")),
+                                       dirpath)
+            print(f"{os.path.relpath(path, root)}: {target} -> {relative}",
+                  file=sys.stderr)
+            subprocess.run(sudo + ["ln", "-sfn", relative, path], check=True)
+
+    real_root = os.path.realpath(root)
+    # (path through a tree, the link itself), for each link which dangles or
+    # leads to a special file.
+    dangling = []
+    errors = []
+
+    def walk(relative, ancestors):
+        full = os.path.join(root, relative)
+        for name in sorted(os.listdir(full)):
+            child = os.path.join(relative, name)
+            path = os.path.join(root, child)
+            real = os.path.realpath(path)
+            if os.path.commonpath([real, real_root]) != real_root:
+                errors.append(f"{child} points out of the sysroot, to {real}")
+                continue
+            # Delete the link itself, not the path through the tree to it,
+            # which another link may lead to.
+            link = os.path.join(os.path.realpath(full), name)
+            try:
+                mode = os.stat(path).st_mode
+            except FileNotFoundError:
+                dangling.append((child, link))
+                continue
+            except OSError as e:
+                # A link which loops (ELOOP), or leads through a file
+                # (ENOTDIR).
+                errors.append(f"{child} doesn't resolve: {e.strerror}")
+                continue
+            if stat.S_ISDIR(mode):
+                if real in ancestors:
+                    errors.append(f"{child} loops back to {real}")
+                else:
+                    walk(child, ancestors | {real})
+            elif stat.S_ISREG(mode):
+                pass
+            elif os.path.islink(path):
+                dangling.append((child, link))
+            else:
+                errors.append(f"{child} is neither a file nor a directory")
+
+    for tree in trees:
+        walk(tree, {os.path.realpath(os.path.join(root, tree))})
+
+    for path, _ in dangling:
+        if not any(
+                os.path.commonpath([path, allowed]) == allowed
+                for allowed in allow_dangling):
+            errors.append(f"{path} dangles or leads to a special file")
+    if errors:
+        print("ERROR: Bazel can't take these trees as directories:",
+              file=sys.stderr)
+        for error in errors:
+            print("  " + error, file=sys.stderr)
+        sys.exit(1)
+
+    links = sorted(set(link for _, link in dangling))
+    for path, link in sorted(set(dangling)):
+        print(f"Deleting dangling {path} ({os.path.relpath(link, root)})",
+              file=sys.stderr)
+    if links:
+        subprocess.run(sudo + ["rm", "-f", "--"] + links, check=True)
 
 
 def check_buildifier():
@@ -138,7 +270,7 @@ def check_required_deps(deps):
         logging.error("sudo apt-get install",
                       " ".join(missing_deps),
                       file=sys.stderr)
-        exit()
+        sys.exit(1)
 
 
 def target_unescaped(partition, cmd):
@@ -481,6 +613,8 @@ class PkgConfig:
                 pass
             elif line.startswith('Conflicts:'):
                 pass
+            elif line.startswith(('License:', 'Maintainer:', 'Copyright:')):
+                pass
             elif re.match('^[-a-zA-Z_0-9]* *=.*$', line):
                 split_line = re.split(' *= *', line)
                 self.variables[split_line[0]] = self.expand(split_line[1])
@@ -595,6 +729,15 @@ class Filesystem:
             for parent in pathlib.Path(file).parents:
                 self.directories.add(str(parent))
 
+        # Packaged files the image leaves out (the generators delete some,
+        # such as usr/src) aren't there to find, and Bazel can't
+        # name a file with a ':' in it (Perl's man pages, Dpkg::Arch.3perl.gz).
+        for package in self.packages.values():
+            package.files = [
+                f for f in package.files
+                if ':' not in f and os.path.lexists(f"{self.partition}/{f}")
+            ]
+
         # Now, populate self.files with a mapping from each file to the owning
         # package so we can do file ownership lookups.
         visited = set()
@@ -669,6 +812,19 @@ class Filesystem:
                     self.pkgcfg[package_name] = PkgConfig(
                         file.read(), self.files[f'{pkgconfig}/{f}'],
                         f"{candidate_folder}/{f}")
+
+    def drop_deleted_files(self):
+        """Drops the packages' files deleted since the filesystem was read."""
+        for package in set(self.packages.values()):
+            package.files = [
+                f for f in package.files
+                if os.path.lexists(f"{self.partition}/{f}")
+            ]
+            package.symlinks = {
+                f: target
+                for f, target in package.symlinks.items()
+                if os.path.lexists(f"{self.partition}/{f}")
+            }
 
     def resolve_symlink(self, path: str) -> str:
         """ Implements symlink resolution using self.symlinks. """
@@ -810,6 +966,47 @@ def write_registry_overlay(module_dir, contents):
     source_json.write_text(json.dumps(source, indent=4) + "\n")
 
 
+def _dependency_loops(deps):
+    """Returns the sets of packages in deps which depend on each other in a loop.
+
+    deps maps each package name to the names it depends on.  This is Tarjan's
+    strongly connected components algorithm, keeping only the components with
+    more than one package.
+    """
+    index = {}
+    lowlink = {}
+    stack = []
+    on_stack = set()
+    loops = []
+
+    def visit(name):
+        index[name] = len(index)
+        lowlink[name] = index[name]
+        stack.append(name)
+        on_stack.add(name)
+        for d in deps.get(name, []):
+            if d not in index:
+                visit(d)
+                lowlink[name] = min(lowlink[name], lowlink[d])
+            elif d in on_stack:
+                lowlink[name] = min(lowlink[name], index[d])
+        if lowlink[name] == index[name]:
+            component = set()
+            while True:
+                d = stack.pop()
+                on_stack.remove(d)
+                component.add(d)
+                if d == name:
+                    break
+            if len(component) > 1:
+                loops.append(component)
+
+    for name in sorted(deps):
+        if name not in index:
+            visit(name)
+    return loops
+
+
 def generate_build_file(filesystem, packages_to_eval, template_filename):
     # Now, we want to figure out what the dependencies of each of the packages are.
     # Generate the dependency tree starting from an initial list of packages.
@@ -822,6 +1019,11 @@ def generate_build_file(filesystem, packages_to_eval, template_filename):
 
     rules = []
     objs_to_eval = []
+
+    # Headers, files and dependencies of each package, by name.
+    package_hdrs = {}
+    package_files = {}
+    package_deps = {}
 
     # Set of packages already generated in case our graph hits a package
     # multiple times.
@@ -855,22 +1057,45 @@ def generate_build_file(filesystem, packages_to_eval, template_filename):
         if objects:
             objs_to_eval += objects
 
-        hdrs.sort()
-        deps.sort()
+        name = next_package.name.name
+        package_hdrs[name] = hdrs
+        package_files[name] = next_package.files + list(
+            next_package.symlinks.keys())
+        package_deps[name] = deps
+
+    # Packages can depend on each other in a loop (libgbm1 and
+    # libnvidia-egl-gbm1, for instance), which Bazel doesn't allow.  Give each
+    # package in a loop the headers and files of the whole loop, and the
+    # dependencies the loop has on packages outside it.
+    for loop in _dependency_loops(package_deps):
+        logging.warning('Merging packages which depend on each other: %s',
+                        sorted(loop))
+        hdrs = sorted(set(h for name in loop for h in package_hdrs[name]))
+        files = sorted(set(f for name in loop for f in package_files[name]))
+        deps = sorted(
+            set(d for name in loop for d in package_deps[name]
+                if d not in loop))
+        for name in loop:
+            package_hdrs[name] = hdrs
+            package_files[name] = files
+            package_deps[name] = deps
+
+    for name in package_deps:
+        hdrs = sorted(package_hdrs[name])
+        deps = sorted(package_deps[name])
         hdrs = [f'        "{h[1:]}",\n' for h in hdrs]
         hdrs_files = ''.join(hdrs)
         deps_joined = ''.join([f'        ":{d}-headers",\n' for d in deps])
 
         filegroup_srcs = ''.join(
-            [f'        "{f[1:]}",\n' for f in next_package.files] +
-            [f'        "{f[1:]}",\n' for f in next_package.symlinks.keys()] +
+            [f'        "{f[1:]}",\n' for f in package_files[name]] +
             [f'        ":{d}-filegroup",\n' for d in deps])
 
         rules.append(
-            f'filegroup(\n    name = "{next_package.name.name}-filegroup",\n    srcs = [\n{filegroup_srcs}    ],\n    visibility = ["//visibility:public"],\n)'
+            f'filegroup(\n    name = "{name}-filegroup",\n    srcs = [\n{filegroup_srcs}    ],\n    visibility = ["//visibility:public"],\n)'
         )
         rules.append(
-            f'cc_library(\n    name = "{next_package.name.name}-headers",\n    hdrs = [\n{hdrs_files}    ],\n    visibility = ["//visibility:public"],\n    deps = [\n{deps_joined}    ],\n)'
+            f'cc_library(\n    name = "{name}-headers",\n    hdrs = [\n{hdrs_files}    ],\n    visibility = ["//visibility:public"],\n    deps = [\n{deps_joined}    ],\n)'
         )
 
     obj_set = set()

@@ -159,13 +159,18 @@ cc_binary(
 
 cc_library(
     name = "signalfd",
-    srcs = [
-        "signalfd.cc",
-    ],
+    srcs = select({
+        "@platforms//os:linux": ["signalfd.cc"],
+        "@platforms//os:macos": ["signalfd_darwin.cc"],
+    }),
     hdrs = [
         "signalfd.h",
     ],
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         "//aos:sanitizers",
@@ -179,7 +184,6 @@ cc_test(
     srcs = [
         "signalfd_test.cc",
     ],
-    target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":signalfd",
         "//aos/testing:googletest",
@@ -518,6 +522,21 @@ cc_library(
         "@com_google_absl//absl/log:absl_log",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/types:span",
+    ],
+)
+
+cc_test(
+    name = "memory_mapped_queue_test",
+    srcs = ["memory_mapped_queue_test.cc"],
+    deps = [
+        ":lockless_queue",
+        ":memory_mapped_queue",
+        "//aos:configuration",
+        "//aos:json_to_flatbuffer",
+        "//aos/testing:googletest",
+        "//aos/testing:tmpdir",
+        "@com_google_absl//absl/strings",
+        "@com_google_googletest//:gtest",
     ],
 )
 

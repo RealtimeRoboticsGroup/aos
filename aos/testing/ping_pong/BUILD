@@ -48,11 +48,14 @@ cc_library(
         ":ping_fbs",
         ":pong_fbs",
         "//aos:json_to_flatbuffer",
+        "//aos/application_interface:application",
+        "//aos/application_interface:application_macro",
         "//aos/events:event_loop",
         "//aos/logging",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
     ],
+    alwayslink = True,
 )
 
 rust_test(
@@ -163,11 +166,14 @@ cc_library(
     deps = [
         ":ping_fbs",
         ":pong_fbs",
+        "//aos/application_interface:application",
+        "//aos/application_interface:application_macro",
         "//aos/events:event_loop",
         "//aos/logging",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
     ],
+    alwayslink = True,
 )
 
 cc_test(
@@ -182,6 +188,7 @@ cc_test(
         ":pong_lib",
         "//aos:configuration",
         "//aos:flatbuffers",
+        "//aos/application_interface:simulated_event_loop_wrapper",
         "//aos/events:simulated_event_loop",
         "//aos/testing:googletest",
         "//aos/testing:path",

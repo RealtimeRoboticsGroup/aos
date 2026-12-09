@@ -77,6 +77,97 @@ TEST_F(ConfigurationTest, MergeKeepsShmHugePageSettings) {
   EXPECT_EQ(merged.message().shm_hugepage_threshold(), 5678u);
 }
 
+// Tests that imports of the form @repo//package:file.json are resolved using
+// the provided repository roots, and that relative imports inside the imported
+// file are still relative to it.
+TEST_F(ConfigurationTest, RepositoryImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const RepositoryRoots repository_roots{
+      .current = ".",
+      .repositories = {{"aos", std::string(absl::StripSuffix(
+                                   config1, "/aos/testdata/config1.json"))}}};
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/repository_import.json"), {},
+                 repository_roots);
+
+  EXPECT_EQ(absl::StripSuffix(util::ReadFileToStringOrDie(
+                                  ArtifactPath("aos/testdata/expected.json")),
+                              "\n"),
+            FlatbufferToJson(config, {.multi_line = true}));
+}
+
+// Tests that imports of the form //package:file.json are resolved relative to
+// the repository the top level config is in.
+TEST_F(ConfigurationTest, LabelImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const RepositoryRoots repository_roots{
+      .current =
+          std::string(absl::StripSuffix(config1, "/aos/testdata/config1.json")),
+      .repositories = {}};
+  FlatbufferDetachedBuffer<Configuration> config = ReadConfig(
+      ArtifactPath("aos/testdata/label_import.json"), {}, repository_roots);
+
+  EXPECT_EQ(absl::StripSuffix(util::ReadFileToStringOrDie(
+                                  ArtifactPath("aos/testdata/expected.json")),
+                              "\n"),
+            FlatbufferToJson(config, {.multi_line = true}));
+}
+
+// Tests that a //package:file.json import inside a file imported from another
+// repository resolves within that repository, not the top level one.
+TEST_F(ConfigurationTest, NestedLabelImport) {
+  const std::string config1 = ArtifactPath("aos/testdata/config1.json");
+  const std::string root(
+      absl::StripSuffix(config1, "/aos/testdata/config1.json"));
+  const RepositoryRoots repository_roots{
+      .current = root,
+      .repositories = {{"other", root + "/aos/testdata/other_repo"}}};
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/nested_repository_import.json"), {},
+                 repository_roots);
+
+  ASSERT_EQ(config.message().channels()->size(), 1u);
+  EXPECT_EQ(config.message().channels()->Get(0)->name()->string_view(),
+            "/other");
+}
+
+// Tests that an import from an unknown repository fails cleanly.
+TEST_F(ConfigurationTest, UnknownRepositoryImport) {
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/repository_import.json"))
+          .has_value());
+}
+
+// Tests that malformed label imports fail cleanly.
+TEST_F(ConfigurationTest, MalformedLabelImport) {
+  // //package/file.json names a package, not a file.
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/label_import_no_colon.json"))
+          .has_value());
+  // @repo without // isn't a label.
+  EXPECT_FALSE(
+      MaybeReadConfig(ArtifactPath("aos/testdata/label_import_no_slashes.json"))
+          .has_value());
+  // A single / after @repo isn't a label either.
+  EXPECT_FALSE(MaybeReadConfig(
+                   ArtifactPath("aos/testdata/label_import_single_slash.json"))
+                   .has_value());
+}
+
+// Tests that aos_config resolves @aos//... imports when flattening.
+TEST_F(ConfigurationTest, FlattenedRepositoryImport) {
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/repository_import_config.json"));
+  EXPECT_FALSE(config.message().has_imports());
+}
+
+// Tests that aos_config resolves //... imports when flattening.
+TEST_F(ConfigurationTest, FlattenedLabelImport) {
+  FlatbufferDetachedBuffer<Configuration> config =
+      ReadConfig(ArtifactPath("aos/testdata/label_import_config.json"));
+  EXPECT_FALSE(config.message().has_imports());
+}
+
 // Tests that we can get back a ChannelIndex.
 TEST_F(ConfigurationTest, ChannelIndex) {
   FlatbufferDetachedBuffer<Configuration> config =
@@ -2183,6 +2274,80 @@ TEST_F(ConfigurationTest, ApplicationShouldStartAutostartFilter) {
   EXPECT_TRUE(ApplicationShouldStart(&config.message(), node1,
                                      default_autostart_app,
                                      Autostart::kYes));  // default is true
+}
+
+// Tests GetNodesForApplication in single-node and multi-node configurations,
+// including error handling for missing, empty, or unknown nodes.
+TEST_F(ConfigurationTest, GetNodesForApplication) {
+  // Single-node configuration returns a single nullptr.
+  {
+    const FlatbufferDetachedBuffer<Configuration> config =
+        JsonToFlatbuffer<Configuration>(R"config({
+          "applications": [
+            {
+              "name": "single_node_app"
+            }
+          ]
+        })config");
+    const Application *const app = config.message().applications()->Get(0);
+    const Result<std::vector<const Node *>> nodes =
+        GetNodesForApplication(&config.message(), app);
+    ASSERT_TRUE(nodes.has_value());
+    EXPECT_THAT(*nodes, ::testing::ElementsAre(nullptr));
+  }
+
+  // Multi-node configuration resolves configured nodes and errors on invalid
+  // node specifications.
+  {
+    const FlatbufferDetachedBuffer<Configuration> config =
+        JsonToFlatbuffer<Configuration>(R"config({
+          "applications": [
+            {
+              "name": "multi_node_app",
+              "nodes": ["node1", "node2"]
+            },
+            {
+              "name": "missing_nodes_app"
+            },
+            {
+              "name": "empty_nodes_app",
+              "nodes": []
+            },
+            {
+              "name": "unknown_node_app",
+              "nodes": ["node1", "nonexistent"]
+            }
+          ],
+          "nodes": [
+            {
+              "name": "node1"
+            },
+            {
+              "name": "node2"
+            }
+          ]
+        })config");
+    const Node *const node1 = GetNode(&config.message(), "node1");
+    const Node *const node2 = GetNode(&config.message(), "node2");
+    ASSERT_NE(node1, nullptr);
+    ASSERT_NE(node2, nullptr);
+
+    const Result<std::vector<const Node *>> valid_nodes =
+        GetNodesForApplication(&config.message(),
+                               config.message().applications()->Get(0));
+    ASSERT_TRUE(valid_nodes.has_value());
+    EXPECT_THAT(*valid_nodes, ::testing::ElementsAre(node1, node2));
+
+    EXPECT_FALSE(GetNodesForApplication(&config.message(),
+                                        config.message().applications()->Get(1))
+                     .has_value());
+    EXPECT_FALSE(GetNodesForApplication(&config.message(),
+                                        config.message().applications()->Get(2))
+                     .has_value());
+    EXPECT_FALSE(GetNodesForApplication(&config.message(),
+                                        config.message().applications()->Get(3))
+                     .has_value());
+  }
 }
 
 // Test that our ABSL_DCHECK will reject an unsorted applications list when

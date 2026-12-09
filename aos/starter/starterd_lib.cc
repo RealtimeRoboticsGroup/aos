@@ -1,8 +1,11 @@
 #include "aos/starter/starterd_lib.h"
 
-#include <linux/magic.h>
 #include <string.h>
+
+#if defined(__linux__)
+#include <linux/magic.h>
 #include <sys/vfs.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -97,6 +100,7 @@ void ReserveHugePages(const aos::Configuration *config, const aos::Node *node) {
   }
   const std::string base = config->shm_hugepage_base()->str();
 
+#if defined(__linux__)
   struct statfs sfs;
   ABSL_PCHECK(statfs(base.c_str(), &sfs) == 0)
       << ": shm_hugepage_base " << base << " is not accessible";
@@ -115,6 +119,14 @@ void ReserveHugePages(const aos::Configuration *config, const aos::Node *node) {
                  << (needed * huge_page_size >> 20)
                  << " MiB) for large shm queues; nr_hugepages="
                  << ReadNrHugePages("/proc/sys/vm/nr_hugepages");
+#else
+  // Only Linux has hugetlbfs, and shm_mapping won't map a queue from it
+  // anywhere else either.
+  (void)node;
+  ABSL_LOG(FATAL) << "shm_hugepage_base " << base
+                  << " is set, but hugepage-backed queues are only supported "
+                     "on Linux";
+#endif
 }
 
 bool EnsureHugePages(size_t needed, std::string_view root_dir) {
@@ -166,7 +178,7 @@ Starter::Starter(const aos::Configuration *event_loop_config,
       cgroup_manager_(std::move(cgroup_manager)),
       shm_base_(absl::GetFlag(FLAGS_shm_base)),
       listener_(&event_loop_,
-                [this](signalfd_siginfo signal) { OnSignal(signal); }),
+                [this](ipc_lib::SignalInfo signal) { OnSignal(signal); }),
       top_(&event_loop_, aos::util::Top::TrackThreadsMode::kDisabled,
            aos::util::Top::TrackPerThreadInfoMode::kEnabled) {
   event_loop_.SkipAosLog();
@@ -342,7 +354,7 @@ void Starter::Cleanup() {
   }
 }
 
-void Starter::OnSignal(signalfd_siginfo info) {
+void Starter::OnSignal(ipc_lib::SignalInfo info) {
   if (info.ssi_signo == SIGCHLD) {
     // SIGCHLD messages can be collapsed if multiple are received, so all
     // applications must check their status.

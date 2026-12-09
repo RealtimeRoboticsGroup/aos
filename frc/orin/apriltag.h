@@ -1,7 +1,7 @@
 #ifndef FRC_ORIN_APRILTAG_H_
 #define FRC_ORIN_APRILTAG_H_
 
-#include <cub/iterator/transform_input_iterator.cuh>
+#include <cub/util_type.cuh>
 
 #include "third_party/apriltag/apriltag.h"
 

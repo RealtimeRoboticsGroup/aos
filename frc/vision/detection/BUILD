@@ -64,10 +64,12 @@ cuda_library(
         "//frc/vision:camera_constants_fbs",
         "//third_party:cudart",
         "//third_party/apriltag",
-        "@com_github_nvidia_cccl//:cccl",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
+        "@cuda//:cub",
+        "@cuda//:libcudacxx",
+        "@cuda//:thrust",
     ],
     alwayslink = True,
 )

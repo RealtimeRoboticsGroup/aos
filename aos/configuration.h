@@ -3,10 +3,14 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
 #include <string_view>
 
 #include "aos/configuration_generated.h"  // IWYU pragma: export
 #include "aos/flatbuffers.h"
+#include "aos/util/status.h"
 #include "aos/uuid.h"
 
 namespace aos {
@@ -15,17 +19,31 @@ namespace aos {
 // from wherever.
 namespace configuration {
 
+// Describes where Bazel repositories live, for resolving label style imports:
+//   "//package:file.json" resolves against the repository of the importing
+//   file, and "@repo//package:file.json" against repositories["repo"].
+// Relative imports keep the repository of the importing file.
+struct RepositoryRoots {
+  // Directory of the repository the top level config is in.
+  std::string current = ".";
+  // Maps a repository name (e.g. "aos") to its directory (e.g. "." or
+  // "external/aos+").
+  std::map<std::string, std::string, std::less<>> repositories;
+};
+
 // Reads a json configuration.  This includes all imports and merges.  Note:
 // duplicate imports or invalid paths will result in a FATAL.
 FlatbufferDetachedBuffer<Configuration> ReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths = {});
+    const std::vector<std::string_view> &extra_import_paths = {},
+    const RepositoryRoots &repository_roots = {});
 
 // Reads a json configuration.  This includes all imports and merges. Returns
 // std::nullopt on duplicate imports or invalid paths.
 std::optional<FlatbufferDetachedBuffer<Configuration>> MaybeReadConfig(
     const std::string_view path,
-    const std::vector<std::string_view> &extra_import_paths = {});
+    const std::vector<std::string_view> &extra_import_paths = {},
+    const RepositoryRoots &repository_roots = {});
 
 // Sorts and merges entries in a config.
 FlatbufferDetachedBuffer<Configuration> MergeConfiguration(
@@ -258,6 +276,15 @@ std::vector<const Application *> GetApplicationsContainingSubstring(
 bool ApplicationShouldStart(const Configuration *config, const Node *my_node,
                             const Application *application,
                             Autostart autostart_filter);
+
+// Returns the list of nodes on which the given application should run.
+// In single-node configurations, returns a vector containing a single nullptr.
+// In multi-node configurations, resolves each node name in application->nodes()
+// to its corresponding const Node pointer from the configuration. Returns an
+// error if application->nodes() is missing or empty, or if any specified node
+// name is not present in the configuration.
+Result<std::vector<const Node *>> GetNodesForApplication(
+    const Configuration *config, const Application *application);
 
 // Returns the number of messages in the queue.
 size_t QueueSize(const Configuration *config, const Channel *channel);

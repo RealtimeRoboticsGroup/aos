@@ -1,0 +1,5 @@
+{
+  "imports": [
+    "//aos/testdata:empty.json"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+    "url": "https://realtimeroboticsgroup.org/build-dependencies/developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.16.1/tars/TensorRT-10.16.1.11.Linux.x86_64-gnu.cuda-13.2.tar.zst",
+    "integrity": "sha256-HRGdifp71T0O2fy8uVcHPJj71I8UPISB9u7xdlYVRkM=",
+    "strip_prefix": "TensorRT-10.16.1.11",
+    "overlay": {
+        "BUILD.bazel": "sha256-cRcfBIqugZYvxtRnIQ5BCzJZXkB5Cp8w1p99IJxcTqk="
+    }
+}

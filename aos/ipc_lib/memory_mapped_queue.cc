@@ -76,6 +76,20 @@ std::string ShmPath(std::string_view shm_base, const Channel *channel) {
   return ShmFolder(shm_base, channel) + channel->type()->str() + ".v8";
 }
 
+void UnlinkQueues(std::string_view shm_base, const Configuration *config) {
+  if (!config->has_channels()) {
+    return;
+  }
+  for (const Channel *channel : *config->channels()) {
+    UnlinkShm(ShmPath(shm_base, channel));
+    // A queue backed by huge pages is a file under shm_hugepage_base, and the
+    // path under shm_base is only a symlink to it.
+    if (config->has_shm_hugepage_base()) {
+      UnlinkShm(ShmPath(config->shm_hugepage_base()->string_view(), channel));
+    }
+  }
+}
+
 LocklessQueueConfiguration MakeQueueConfiguration(
     const Configuration *configuration, const Channel *channel) {
   LocklessQueueConfiguration config;
