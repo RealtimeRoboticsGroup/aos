@@ -10,6 +10,7 @@
 #include <cub/device/device_segmented_sort.cuh>
 #include <cub/device/device_select.cuh>
 #include <cuda/iterator>
+#include <cuda/std/functional>
 #include <numbers>
 #include <vector>
 
@@ -83,12 +84,15 @@ struct CustomFirst {
 
 // Computes and returns the scratch space needed for DeviceReduce::ReduceByKey
 // of the provided key K and value V with the provided number of elements.
-template <typename K, typename V>
-static size_t DeviceReduceByKeyScratchSpace(size_t elements) {
+// NumRunsT and NumItemsT must match the call being sized since they pick the
+// offset type cub uses.
+template <typename K, typename V, typename NumRunsT = size_t,
+          typename NumItemsT = size_t>
+static size_t DeviceReduceByKeyScratchSpace(NumItemsT elements) {
   size_t temp_storage_bytes = 0;
   CHECK_CUDA(cub::DeviceReduce::ReduceByKey(
       nullptr, temp_storage_bytes, (K *)(nullptr), (K *)(nullptr),
-      (V *)(nullptr), (V *)(nullptr), (size_t *)(nullptr), CustomFirst<V>(),
+      (V *)(nullptr), (V *)(nullptr), (NumRunsT *)(nullptr), CustomFirst<V>(),
       elements));
   return temp_storage_bytes;
 }
@@ -126,7 +130,7 @@ GpuDetector::GpuDetector(size_t width, size_t height,
       height_(height),
       tag_detector_(tag_detector),
       gray_image_host_(width * height),
-      color_image_device_(width * height * 2),
+      color_image_device_(BytesPerPixel(image_format) * width * height),
       gray_image_device_(width * height),
       decimated_image_device_(width / 2 * height / 2),
       thresholded_image_device_(width / 2 * height / 2),
@@ -158,6 +162,9 @@ GpuDetector::GpuDetector(size_t width, size_t height,
       temp_storage_bounds_reduce_by_key_device_(
           DeviceReduceByKeyScratchSpace<uint64_t, MinMaxExtents>(
               union_marker_pair_device_.size())),
+      temp_storage_peak_reduce_by_key_device_(
+          DeviceReduceByKeyScratchSpace<uint32_t, PeakExtents, int, int>(
+              compressed_peaks_device_.size())),
       temp_storage_dot_product_device_(
           DeviceReduceByKeyScratchSpace<uint64_t, float>(
               union_marker_pair_device_.size())),
@@ -175,11 +182,14 @@ GpuDetector::GpuDetector(size_t width, size_t height,
                      ? MakeNeonThreshold(image_format, width, height)
                      : MakeThreshold(image_format, width, height)),
       image_format_(image_format) {
-  fit_quads_host_.reserve(kMaxBlobs);
   quad_corners_host_.reserve(kMaxBlobs);
 
   ABSL_CHECK_EQ(tag_detector_->quad_decimate, 2);
   ABSL_CHECK(!tag_detector_->qtp.deglitch);
+  // The NEON threshold reads one byte per pixel from the host image.
+  ABSL_CHECK(!absl::GetFlag(FLAGS_use_neon) ||
+             image_format == vision::ImageFormat::MONO8)
+      << ": --use_neon only supports MONO8 images";
 
   for (int i = 0; i < zarray_size(tag_detector_->tag_families); i++) {
     apriltag_family_t *family;
@@ -460,7 +470,8 @@ class NonzeroBlobs {
 
   __host__ __device__ __forceinline__ bool operator()(
       const IndexPoint &a) const {
-    return extents_device_[a.blob_index()].value.count > 0;
+    return a.blob_index() < GpuDetector::kMaxBlobs &&
+           extents_device_[a.blob_index()].value.count > 0;
   }
 
  private:
@@ -523,25 +534,28 @@ class SelectBlobs {
 
 // Class to zero out the count (and clear the starting offset) for each extents
 // which is going to be filtered out.  Used in conjunction with SumPoints to
-// update zero sized blobs.
+// update zero sized blobs.  drop_all filters out every blob.
 struct TransformZeroFilteredBlobSizes {
  public:
   TransformZeroFilteredBlobSizes(apriltag_size_t tag_width,
                                  bool reversed_border, bool normal_border,
                                  apriltag_size_t min_cluster_pixels,
-                                 apriltag_size_t max_cluster_pixels)
+                                 apriltag_size_t max_cluster_pixels,
+                                 bool drop_all)
       : select_blobs_(nullptr, tag_width, reversed_border, normal_border,
-                      min_cluster_pixels, max_cluster_pixels) {}
+                      min_cluster_pixels, max_cluster_pixels),
+        drop_all_(drop_all) {}
 
   __host__ __device__ __forceinline__ cub::KeyValuePair<long, MinMaxExtents>
   operator()(cub::KeyValuePair<long, MinMaxExtents> pt) const {
-    pt.value.count *= select_blobs_(pt.value);
+    pt.value.count *= !drop_all_ && select_blobs_(pt.value);
     pt.value.starting_offset = 0;
     return pt;
   }
 
  private:
   SelectBlobs select_blobs_;
+  bool drop_all_;
 };
 
 // Class to implement a custom Scan operator which passes through the previous
@@ -552,6 +566,11 @@ struct SumPoints {
   operator()(const cub::KeyValuePair<long, MinMaxExtents> &a,
              const cub::KeyValuePair<long, MinMaxExtents> &b) const {
     cub::KeyValuePair<long, MinMaxExtents> result;
+    // KeyValuePair's constructor leaves these uninitialized, and nothing reads
+    // them after the scan.
+    result.value.gx_sum = 0;
+    result.value.gy_sum = 0;
+    result.value.pxgx_plus_pygy_sum = 0;
     if (a.key < b.key) {
       result.value.min_x = b.value.min_x;
       result.value.min_y = b.value.min_y;
@@ -676,21 +695,33 @@ struct MergePeakExtents {
 void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
   const aos::monotonic_clock::time_point start_time =
       aos::monotonic_clock::now();
+  // Records event on stream if timing every stage.
+  auto record_stage = [this](CudaEvent &event, CudaStream *stream) {
+    if (stage_timing_) {
+      event.Record(stream);
+    }
+  };
 
+  record_stage(memset_start_, &memset_stream_);
   union_markers_size_device_.MemsetAsync(0u, &memset_stream_);
   after_memset_.Record(&memset_stream_);
 
   // Threshold the image.
+  float neon_threshold_ms = 0;
   if (absl::GetFlag(FLAGS_use_neon)) {
     // We are being asked to do this on the CPU.  Use the CPU source image, and
     // put it into unified memory so it gets moved over to the GPU in the
     // background.
+    const aos::monotonic_clock::time_point before_threshold =
+        aos::monotonic_clock::now();
     threshold_->ThresholdAndDecimate(
         image, decimated_image_device_.get(), thresholded_image_device_.get(),
         tag_detector_->qtp.min_white_black_diff, &stream_);
+    neon_threshold_ms =
+        float_milli(aos::monotonic_clock::now() - before_threshold).count();
 
     start_.Record(&stream_);
-    after_image_memcpy_to_device_.Record(&stream_);
+    record_stage(after_image_memcpy_to_device_, &stream_);
   } else {
     start_.Record(&stream_);
     // If the image isn't already in device memory, copy it there and update the
@@ -699,7 +730,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
       color_image_device_.MemcpyAsyncFrom(image, &stream_);
       image_device = color_image_device_.get();
     }
-    after_image_memcpy_to_device_.Record(&stream_);
+    record_stage(after_image_memcpy_to_device_, &stream_);
 
     // Now, threshold on the GPU fully.
     threshold_->ThresholdAndDecimate(
@@ -708,7 +739,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
         tag_detector_->qtp.min_white_black_diff, &stream_);
   }
 
-  after_threshold_.Record(&stream_);
+  record_stage(after_threshold_, &stream_);
 
   if (image_format_ != vision::ImageFormat::MONO8) {
     threshold_->ToGreyscale(image_device, gray_image_device_.get(), &stream_);
@@ -718,16 +749,19 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     gray_image_host_ptr_ = image;
   }
 
-  after_memcpy_gray_.Record(&stream_);
+  record_stage(after_memcpy_gray_, &stream_);
 
   after_memset_.Synchronize();
 
   // Unionfind the image.
+  record_stage(before_unionfinding_, &stream_);
   LabelImage(ToGpuImage(thresholded_image_device_),
              ToGpuImage(union_markers_device_),
-             ToGpuImage(union_markers_size_device_), stream_.get());
+             ToGpuImage(union_markers_size_device_), stream_.get(),
+             stage_timing_ ? std::span<CudaEvent>(after_labeling_kernel_)
+                           : std::span<CudaEvent>());
 
-  after_unionfinding_.Record(&stream_);
+  record_stage(after_unionfinding_, &stream_);
 
   ABSL_CHECK((width_ % 8) == 0);
   ABSL_CHECK((height_ % 8) == 0);
@@ -761,7 +795,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
   // TODO(austin): Can I do the first step of the zero removal in the BlobDiff
   // kernel?
 
-  after_diff_.Record(&stream_);
+  record_stage(after_diff_, &stream_);
 
   {
     // Remove empty points which aren't to be considered before sorting to speed
@@ -779,14 +813,11 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     MaybeCheckAndSynchronize("cub::DeviceSelect::If");
   }
 
-  after_compact_.Record(&stream_);
+  record_stage(after_compact_, &stream_);
 
   {
     num_compressed_union_marker_pair_device_.MemcpyAsyncTo(
         &num_compressed_union_marker_pair_host_, &stream_);
-    ABSL_CHECK_LT(
-        static_cast<size_t>(*num_compressed_union_marker_pair_host_.get()),
-        union_marker_pair_device_.size());
   }
 
   after_num_compact_memcpy_.Record(&stream_);
@@ -796,6 +827,9 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     size_t temp_storage_bytes = radix_sort_tmpstorage_device_.size();
     QuadBoundaryPointDecomposer decomposer;
     after_num_compact_memcpy_.Synchronize();
+    ABSL_CHECK_LE(
+        static_cast<size_t>(*num_compressed_union_marker_pair_host_.get()),
+        union_marker_pair_device_.size());
     CHECK_CUDA(cub::DeviceRadixSort::SortKeys(
         radix_sort_tmpstorage_device_.get(), temp_storage_bytes,
         compressed_union_marker_pair_device_.get(),
@@ -807,7 +841,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     MaybeCheckAndSynchronize("cub::DeviceRadixSort::SortKeys");
   }
 
-  after_sort_.Record(&stream_);
+  record_stage(after_sort_, &stream_);
 
   {
     // Our next step is to compute the extents and dot product so we can filter
@@ -832,12 +866,12 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
 
     size_t temp_storage_bytes =
         temp_storage_bounds_reduce_by_key_device_.size();
-    cub::DeviceReduce::ReduceByKey(
+    CHECK_CUDA(cub::DeviceReduce::ReduceByKey(
         temp_storage_bounds_reduce_by_key_device_.get(), temp_storage_bytes,
         key_input_iterator, key_discard_iterator, value_input_iterator,
         extents_device_.get(), num_quads_device_.get(), reduce,
-        *num_compressed_union_marker_pair_host_.get(), stream_.get());
-    after_bounds_.Record(&stream_);
+        *num_compressed_union_marker_pair_host_.get(), stream_.get()));
+    record_stage(after_bounds_, &stream_);
 
     num_quads_device_.MemcpyAsyncTo(&num_quads_host_, &stream_);
     after_bounds_memcpy_.Record(&stream_);
@@ -852,6 +886,19 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
   // points in their list at this stage.
   const apriltag_size_t max_april_tag_perimeter = 2 * (width_ + height_);
 
+  after_bounds_memcpy_.Synchronize();
+  // selected_extents_device_ and the 12 bit blob index in IndexPoint only hold
+  // kMaxBlobs blobs.  Rather than guess which ones to keep, filter them all out
+  // so the rest of the pipeline runs with nothing selected.
+  last_frame_overflowed_ = *num_quads_host_.get() > kMaxBlobs;
+  if (last_frame_overflowed_) {
+    ABSL_LOG_EVERY_N_SEC(ERROR, 1)
+        << "Dropping a frame with " << *num_quads_host_.get()
+        << " blob pairs, more than " << kMaxBlobs;
+  }
+  const size_t num_scanned_quads =
+      std::min<size_t>(*num_quads_host_.get(), kMaxBlobs);
+
   {
     // Now that we have the dot products, we need to rewrite the extents for the
     // post-thresholded world so we can find the start and end address of blobs
@@ -863,7 +910,8 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
         extents_device_.get());
     TransformZeroFilteredBlobSizes rewrite(
         min_tag_width_, reversed_border_, normal_border_,
-        tag_detector_->qtp.min_cluster_pixels, max_april_tag_perimeter);
+        tag_detector_->qtp.min_cluster_pixels, max_april_tag_perimeter,
+        last_frame_overflowed_);
     ::cuda::transform_iterator<TransformZeroFilteredBlobSizes,
                                cub::ArgIndexInputIterator<MinMaxExtents *>>
         input_iterator(value_index_input_iterator, rewrite);
@@ -878,17 +926,15 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     size_t temp_storage_bytes =
         temp_storage_selected_extents_scan_device_.size();
 
-    after_bounds_memcpy_.Synchronize();
-
     CHECK_CUDA(cub::DeviceScan::InclusiveScan(
         temp_storage_selected_extents_scan_device_.get(), temp_storage_bytes,
         input_iterator, selected_extents_device_.get(), sum_points,
-        *num_quads_host_.get(), stream_.get()));
+        num_scanned_quads, stream_.get()));
 
     MaybeCheckAndSynchronize("cub::DeviceScan::InclusiveScan");
   }
 
-  after_transform_extents_.Record(&stream_);
+  record_stage(after_transform_extents_, &stream_);
 
   int num_selected_blobs_host;
   {
@@ -921,10 +967,11 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
 
     MaybeCheckAndSynchronize("cub::DeviceSelect::If");
 
-    num_selected_blobs_device_.MemcpyAsyncTo(&num_selected_blobs_host,
+    num_selected_blobs_device_.MemcpyAsyncTo(&num_selected_blobs_host_,
                                              &stream_);
     after_filter_.Record(&stream_);
     after_filter_.Synchronize();
+    num_selected_blobs_host = *num_selected_blobs_host_.get();
   }
 
   {
@@ -941,7 +988,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     MaybeCheckAndSynchronize("cub::DeviceRadixSort::SortKeys");
   }
 
-  after_filtered_sort_.Record(&stream_);
+  record_stage(after_filtered_sort_, &stream_);
 
   {
     // Now that we have the dot products, we need to rewrite the extents for the
@@ -969,19 +1016,19 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     CHECK_CUDA(cub::DeviceScan::InclusiveScanByKey(
         temp_storage_line_fit_scan_device_.get(), temp_storage_bytes,
         key_iterator, input_iterator, line_fit_points_device_.get(), sum_points,
-        num_selected_blobs_host));
+        num_selected_blobs_host, ::cuda::std::equal_to<>(), stream_.get()));
 
     MaybeCheckAndSynchronize("cub::DeviceScan::InclusiveScanByKey");
   }
-  after_line_fit_.Record(&stream_);
+  record_stage(after_line_fit_, &stream_);
 
   {
     FitLines(line_fit_points_device_.get(), num_selected_blobs_host,
-             selected_extents_device_.get(), *num_quads_host_.get(),
+             selected_extents_device_.get(), num_scanned_quads,
              errs_device_.get(), filtered_errs_device_.get(),
              filtered_is_local_peak_device_.get(), &stream_);
   }
-  after_line_filter_.Record(&stream_);
+  record_stage(after_line_filter_, &stream_);
 
   int num_compressed_peaks_host;
   {
@@ -996,12 +1043,13 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
         compressed_peaks_device_.get(), num_compressed_peaks_device_.get(),
         num_selected_blobs_host, peak_filter, stream_.get()));
 
-    after_peak_compression_.Record(&stream_);
+    record_stage(after_peak_compression_, &stream_);
     MaybeCheckAndSynchronize("cub::DeviceSelect::If");
-    num_compressed_peaks_device_.MemcpyAsyncTo(&num_compressed_peaks_host,
+    num_compressed_peaks_device_.MemcpyAsyncTo(&num_compressed_peaks_host_,
                                                &stream_);
     after_peak_count_memcpy_.Record(&stream_);
     after_peak_count_memcpy_.Synchronize();
+    num_compressed_peaks_host = *num_compressed_peaks_host_.get();
   }
 
   {
@@ -1018,7 +1066,7 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     MaybeCheckAndSynchronize("cub::DeviceRadixSort::SortKeys");
   }
 
-  after_peak_sort_.Record(&stream_);
+  record_stage(after_peak_sort_, &stream_);
 
   int num_quad_peaked_quads_host;
   // Now that we have the peaks sorted, recompute the extents so we can easily
@@ -1044,22 +1092,22 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
     // Reduction operator.
     MergePeakExtents reduce;
 
-    size_t temp_storage_bytes =
-        temp_storage_bounds_reduce_by_key_device_.size();
-    cub::DeviceReduce::ReduceByKey(
-        temp_storage_bounds_reduce_by_key_device_.get(), temp_storage_bytes,
+    size_t temp_storage_bytes = temp_storage_peak_reduce_by_key_device_.size();
+    CHECK_CUDA(cub::DeviceReduce::ReduceByKey(
+        temp_storage_peak_reduce_by_key_device_.get(), temp_storage_bytes,
         key_input_iterator, key_discard_iterator, value_input_iterator,
         peak_extents_device_.get(), num_quad_peaked_quads_device_.get(), reduce,
-        num_compressed_peaks_host, stream_.get());
+        num_compressed_peaks_host, stream_.get()));
     MaybeCheckAndSynchronize("cub::DeviceReduce::ReduceByKey");
 
-    after_filtered_peak_reduce_.Record(&stream_);
+    record_stage(after_filtered_peak_reduce_, &stream_);
 
-    num_quad_peaked_quads_device_.MemcpyAsyncTo(&num_quad_peaked_quads_host,
+    num_quad_peaked_quads_device_.MemcpyAsyncTo(&num_quad_peaked_quads_host_,
                                                 &stream_);
     MaybeCheckAndSynchronize("num_quad_peaked_quads_device_.MemcpyTo");
     after_filtered_peak_host_memcpy_.Record(&stream_);
     after_filtered_peak_host_memcpy_.Synchronize();
+    num_quad_peaked_quads_host = *num_quad_peaked_quads_host_.get();
   }
 
   {
@@ -1074,9 +1122,9 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
   after_quad_fit_.Record(&stream_);
 
   {
-    fit_quads_host_.resize(num_quad_peaked_quads_host);
-    fit_quads_device_.MemcpyAsyncTo(fit_quads_host_.data(),
-                                    num_quad_peaked_quads_host, &stream_);
+    num_fit_quads_host_ = num_quad_peaked_quads_host;
+    fit_quads_device_.MemcpyAsyncTo(fit_quads_host_.get(), num_fit_quads_host_,
+                                    &stream_);
     after_quad_fit_memcpy_.Record(&stream_);
     after_quad_fit_memcpy_.Synchronize();
   }
@@ -1102,58 +1150,35 @@ void GpuDetector::Detect(const uint8_t *image, const uint8_t *image_device) {
   ABSL_VLOG(1) << "Peaks " << num_compressed_peaks_host << " peaks";
   ABSL_VLOG(1) << "Peak Selected blobs " << num_quad_peaked_quads_host
                << " quads";
-  CudaEvent *previous_event = &start_;
-  stage_times_ms_.clear();
-  for (auto name_event : std::vector<std::tuple<std::string_view, CudaEvent &>>{
-           {"Memcpy", after_image_memcpy_to_device_},
-           {"Threshold", after_threshold_},
-           {"Memcpy Gray", after_memcpy_gray_},
-           {"Memset", after_memset_},
-           {"Unionfinding", after_unionfinding_},
-           {"Diff", after_diff_},
-           {"Compact", after_compact_},
-           {"Memcpy Compact", after_num_compact_memcpy_},
-           {"Sort", after_sort_},
-           {"Bounds", after_bounds_},
-           {"Bounds Memcpy", after_bounds_memcpy_},
-           {"Transform Extents", after_transform_extents_},
-           {"Filter by dot product", after_filter_},
-           {"Filtered sort", after_filtered_sort_},
-           {"Line Fit", after_line_fit_},
-           {"Error Filter", after_line_filter_},
-           {"Compress Peaks", after_peak_compression_},
-           {"Memcpy Peaks", after_peak_count_memcpy_},
-           {"Sort Peaks", after_peak_sort_},
-           {"Peak Extents", after_filtered_peak_reduce_},
-           {"Memcpy num Extents", after_filtered_peak_host_memcpy_},
-           {"FitQuads", after_quad_fit_},
-       }) {
-    std::get<1>(name_event).Synchronize();
-    const float stage_ms =
-        float_milli(std::get<1>(name_event).ElapsedTime(*previous_event))
-            .count();
-    stage_times_ms_.emplace_back(std::get<0>(name_event), stage_ms);
-    ABSL_VLOG(1) << "    " << std::get<0>(name_event) << " " << stage_ms
-                 << "ms";
-    previous_event = &std::get<1>(name_event);
-  }
-  gpu_time_ms_ = float_milli(previous_event->ElapsedTime(start_)).count();
+  const std::chrono::nanoseconds gpu_time = after_quad_fit_.ElapsedTime(start_);
+  gpu_time_ms_ = float_milli(gpu_time).count();
   host_decode_time_ms_ = float_milli(end_time - before_fit_quads).count();
+  if (stage_timing_) {
+    // Every event completed before after_quad_fit_memcpy_, which the host
+    // already waited on.
+    stage_times_ms_.clear();
+    if (absl::GetFlag(FLAGS_use_neon)) {
+      stage_times_ms_.emplace_back("NEON threshold (host)", neon_threshold_ms);
+    }
+    for (const Stage &stage : stages_) {
+      stage_times_ms_.emplace_back(
+          stage.name,
+          float_milli(stage.end->ElapsedTime(*stage.begin)).count());
+      ABSL_VLOG(1) << "    " << stage.name << " "
+                   << stage_times_ms_.back().second << "ms";
+    }
+  }
   ABSL_VLOG(1) << "  FitQuads "
                << float_milli(end_time - before_fit_quads).count()
                << "ms on host";
 
-  ABSL_VLOG(1) << "Overall "
-               << float_milli(previous_event->ElapsedTime(start_)).count()
-               << "ms, " << float_milli(end_time - start_time).count()
-               << "ms on host, "
-               << (1000.0 /
-                   float_milli(previous_event->ElapsedTime(start_)).count())
-               << "hz";
+  ABSL_VLOG(1) << "Overall " << gpu_time_ms_ << "ms, "
+               << float_milli(end_time - start_time).count() << "ms on host, "
+               << (1000.0 / gpu_time_ms_) << "hz";
   // Average.  Skip the first one as the kernel is warming up and is slower.
   if (!first_) {
     ++execution_count_;
-    execution_duration_ += previous_event->ElapsedTime(start_);
+    execution_duration_ += gpu_time;
     ABSL_VLOG(1)
         << "Average overall "
         << float_milli(execution_duration_ / execution_count_).count() << "ms, "
