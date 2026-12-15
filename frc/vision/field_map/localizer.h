@@ -3,6 +3,8 @@
 
 #include <array>
 #include <map>
+#include <optional>
+#include <utility>
 
 #include "frc/constants/constants_sender_lib.h"
 #include "frc/control_loops/drivetrain/localization/localizer_output_generated.h"
@@ -128,8 +130,12 @@ class Localizer {
   };
 
   struct CameraState {
+    CameraState(aos::Sender<VisualizationStatic> debug_sender,
+                const Transform &extrinsics)
+        : debug_sender(std::move(debug_sender)), extrinsics(extrinsics) {}
+
     aos::Sender<VisualizationStatic> debug_sender;
-    Transform extrinsics = Transform::Zero();
+    Transform extrinsics;
     aos::util::ArrayErrorCounter<RejectionReason, RejectionCount>
         rejection_counter;
     size_t total_candidate_targets = 0;
@@ -139,7 +145,10 @@ class Localizer {
   // Returns true if we should use a lower weight for the specified april tag.
   // This is used for tags where we do not trust the placement as much.
   bool DeweightAprilTag(uint64_t target_id);
-  static std::array<CameraState, kNumCameras> MakeCameras(
+  // Returns a CameraState for each camera with a calibration in the
+  // constants.  Robots may have fewer than kNumCameras cameras, and the
+  // slots for cameras that aren't on the robot are empty.
+  static std::array<std::optional<CameraState>, kNumCameras> MakeCameras(
       const CameraConstants &constants, aos::EventLoop *event_loop);
   void HandleTarget(int camera_index,
                     const aos::monotonic_clock::time_point capture_time,
@@ -170,7 +179,7 @@ class Localizer {
   //   target_map:frc.vision.TargetMap (id: 0);
   frc::constants::ConstantsFetcher<CameraConstants> constants_fetcher_;
   frc::constants::ConstantsFetcher<TargetMap> target_map_fetcher_;
-  std::array<CameraState, kNumCameras> cameras_;
+  std::array<std::optional<CameraState>, kNumCameras> cameras_;
   const std::map<uint64_t, Transform> target_poses_;
 
   HybridEkf ekf_;
