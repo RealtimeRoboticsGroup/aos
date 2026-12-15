@@ -1,12 +1,20 @@
 #include "aos/util/proc_stat.h"
 
+#include <dirent.h>
+
+#include <array>
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "absl/log/absl_log.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
+
 namespace aos::util {
 namespace {
 std::optional<std::string> ReadShortFile(std::string_view file_name) {
@@ -122,4 +130,40 @@ std::optional<ProcStat> ReadProcStat(const pid_t pid,
       .end_env_address = static_cast<uint64_t>(numbers.at(47)),
       .exit_code = static_cast<int64_t>(numbers.at(48))};
 }
+
+std::optional<std::vector<pid_t>> ListThreads(pid_t pid) {
+  const std::string task_dir = absl::StrFormat("/proc/%d/task", pid);
+  DIR *dir = opendir(task_dir.c_str());
+  if (dir == nullptr) {
+    return std::nullopt;
+  }
+  std::vector<pid_t> tids;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != nullptr) {
+    pid_t tid;
+    if (entry->d_type == DT_DIR && absl::SimpleAtoi(entry->d_name, &tid)) {
+      tids.push_back(tid);
+    }
+  }
+  closedir(dir);
+  return tids;
+}
+
+std::vector<pid_t> ListProcesses() {
+  DIR *const dir = opendir("/proc");
+  if (dir == nullptr) {
+    ABSL_PLOG(FATAL) << "Failed to open /proc";
+  }
+  std::vector<pid_t> pids;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != nullptr) {
+    pid_t pid;
+    if (entry->d_type == DT_DIR && absl::SimpleAtoi(entry->d_name, &pid)) {
+      pids.push_back(pid);
+    }
+  }
+  closedir(dir);
+  return pids;
+}
+
 }  // namespace aos::util

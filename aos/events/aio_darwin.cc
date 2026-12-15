@@ -2,7 +2,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <mach/mach_time.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -27,7 +26,6 @@
 #include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/numeric/int128.h"
 
 #include "aos/events/aio_internal.h"
 #include "aos/events/aio_readiness_backend.h"
@@ -39,6 +37,7 @@
 #include "aos/ipc_lib/thread_signal.h"
 #include "aos/libc/aos_strerror.h"
 #include "aos/realtime.h"
+#include "aos/time/mach_time.h"
 #include "aos/time/time.h"
 
 ABSL_FLAG(size_t, aio_pool_size, 16,
@@ -61,27 +60,17 @@ namespace {
 // kevent timer filters (`EVFILT_TIMER`) on macOS require deadline ticks
 // when specified with `NOTE_MACHTIME` and `NOTE_ABSOLUTE`.
 uint64_t ToMachTicks(aos::monotonic_clock::time_point time) {
-  static mach_timebase_info_data_t timebase_info = []() {
-    mach_timebase_info_data_t info;
-    mach_timebase_info(&info);
-    return info;
-  }();
-
-  uint64_t nanos = std::chrono::nanoseconds(time.time_since_epoch()).count();
-  // Rounded up, so the knote never fires before the deadline it was armed for.
-  // Truncating let it come back up to one tick early, where the "is it
-  // actually due" guard below rejects it and re-arms -- an extra kevent()
-  // round trip per firing, for nothing.
-  const absl::uint128 ticks =
-      (absl::uint128(nanos) * timebase_info.denom + timebase_info.numer - 1) /
-      timebase_info.numer;
+  // Rounded up, so the knote never fires before the deadline it was armed for,
+  // where the "is it actually due" guard below would re-arm it.
+  const uint64_t ticks =
+      aos::time::DurationToMachTicks(time.time_since_epoch());
   // kevent()'s data field is an intptr_t.  No timebase in use today maps a
   // representable time past it, but a deadline as far out as
   // monotonic_clock::max_time would wrap negative under one that did; clamp
   // instead, since that deadline never arrives either way.
-  constexpr absl::uint128 kMaxTicks =
+  constexpr uint64_t kMaxTicks =
       static_cast<uint64_t>(std::numeric_limits<intptr_t>::max());
-  return static_cast<uint64_t>(std::min(ticks, kMaxTicks));
+  return std::min(ticks, kMaxTicks);
 }
 
 }  // namespace

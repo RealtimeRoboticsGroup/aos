@@ -1,13 +1,16 @@
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 #include "absl/log/absl_check.h"
 #include "absl/numeric/int128.h"
 
+#include "aos/time/mach_time.h"
 #include "aos/time/time.h"
 
 namespace aos {
@@ -26,6 +29,32 @@ const mach_timebase_info_data_t &MachTimebaseInfo() {
 
 }  // namespace
 
+namespace time {
+
+std::chrono::nanoseconds MachTicksToDuration(uint64_t ticks) {
+  const mach_timebase_info_data_t &timebase_info = MachTimebaseInfo();
+  const absl::uint128 nanos =
+      absl::uint128(ticks) * timebase_info.numer / timebase_info.denom;
+  return std::chrono::nanoseconds(static_cast<int64_t>(
+      std::min(nanos, absl::uint128(std::numeric_limits<int64_t>::max()))));
+}
+
+uint64_t DurationToMachTicks(std::chrono::nanoseconds duration) {
+  if (duration.count() <= 0) {
+    return 0;
+  }
+  const mach_timebase_info_data_t &timebase_info = MachTimebaseInfo();
+  const absl::uint128 ticks =
+      (absl::uint128(static_cast<uint64_t>(duration.count())) *
+           timebase_info.denom +
+       timebase_info.numer - 1) /
+      timebase_info.numer;
+  return static_cast<uint64_t>(
+      std::min(ticks, absl::uint128(std::numeric_limits<uint64_t>::max())));
+}
+
+}  // namespace time
+
 // Why CLOCK_UPTIME_RAW, and not CLOCK_MONOTONIC or CLOCK_MONOTONIC_RAW?
 //
 // Two independent reasons: the timebase has to be Mach absolute time, and the
@@ -37,8 +66,8 @@ const mach_timebase_info_data_t &MachTimebaseInfo() {
 //      - The kqueue timers in //aos/events:aio_darwin, which arm EVFILT_TIMER
 //        with NOTE_MACHTIME | NOTE_ABSOLUTE.
 //    All of those take a monotonic_clock::time_point and convert it with
-//    nothing but the mach_timebase_info ratio (see ToMachTicks() in
-//    aio_darwin.cc).  That conversion is only correct if now() is *already*
+//    nothing but the mach_timebase_info ratio (see DurationToMachTicks()
+//    above).  That conversion is only correct if now() is *already*
 //    expressed in the Mach timebase, so what we need is a clock that is
 //    contractually mach_absolute_time().  Of the three candidates, only
 //    CLOCK_UPTIME_RAW is; from clock_gettime(3) on Darwin:
@@ -110,13 +139,8 @@ realtime_clock::time_point realtime_clock::now() noexcept {
 namespace this_thread {
 
 void sleep_until(aos::monotonic_clock::time_point end_time) {
-  const mach_timebase_info_data_t &timebase_info = MachTimebaseInfo();
-
-  uint64_t end_nanos =
-      std::chrono::nanoseconds(end_time.time_since_epoch()).count();
-
-  uint64_t end_ticks = static_cast<uint64_t>(
-      (absl::uint128(end_nanos) * timebase_info.denom) / timebase_info.numer);
+  const uint64_t end_ticks =
+      time::DurationToMachTicks(end_time.time_since_epoch());
 
   kern_return_t result;
   do {

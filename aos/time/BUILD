@@ -11,7 +11,10 @@ cc_library(
     }),
     hdrs = [
         "time.h",
-    ],
+    ] + select({
+        "@platforms//os:osx": ["mach_time.h"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = ["//aos:macros"] + select({
         "@platforms//os:linux": [
