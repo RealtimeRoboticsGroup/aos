@@ -50,7 +50,9 @@ The vision coprocessor is made of three parts:
     when the battery voltage sags under load.
     The input has LM74700 ideal-diode reverse-polarity protection, and the
     output has back-feed protection.
-  - A [CANable 2.0](https://canable.io/)-compatible USB-to-CAN adapter
+
+The power/interface board includes:
+   - A [CANable 2.0](https://canable.io/)-compatible USB-to-CAN adapter
     (STM32G431 and TJA1051), so the Orin can talk on the robot's CAN bus.
   - An isolated USB-C serial console (FT232R behind an ISO6721) wired to the
     Orin's UART2, for debugging without the network.
