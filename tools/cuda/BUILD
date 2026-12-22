@@ -38,9 +38,13 @@ cuda_toolkit_info(
     nvlink = "@cuda//:nvlink",
     path = "",
     ptxas = "@cuda//:ptxas",
-    # NVIDIA ships these tools for Linux only, and has nothing for targets
-    # without a GPU.
-    target_compatible_with = ["@platforms//:incompatible"] if _HOST_IS_DARWIN else ["//tools/platforms/gpu:nvidia"],
+    # NVIDIA ships these tools for x86_64 and arm64 Linux only.  They get built
+    # for the exec platform, which doesn't need a GPU to run them.
+    target_compatible_with = ["@platforms//:incompatible"] if _HOST_IS_DARWIN else ["@platforms//os:linux"] + select({
+        "@platforms//cpu:arm64": [],
+        "@platforms//cpu:x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     version = "13.2",
 )
 
