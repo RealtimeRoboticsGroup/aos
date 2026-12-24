@@ -470,7 +470,7 @@ On the Orin, run:
 
 ```
 pi[83] orin-1868-1 ~
-$ intrinsics_calibration --base_intrinsics /home/pi/bin/base_intrinsics/calibration_orin1-1868-1-fake.json --channel /camera0/gray --calibration_folder intrinsics_images/ --camera_id 25-99 --grayscale --image_save_path intrinsics_images/ --dict5x5_9x14_board --visualize
+$ intrinsics_calibration --base_intrinsics /home/pi/bin/base_intrinsics/calibration_orin1-1868-0_cam-25-11_1970-01-01_03-17-57.json --channel /camera0/gray --calibration_folder intrinsics_images/ --camera_id 25-99 --grayscale --image_save_path intrinsics_images/ --dict5x5_9x14_board --visualize
 ```
 
 Notes to be aware of:

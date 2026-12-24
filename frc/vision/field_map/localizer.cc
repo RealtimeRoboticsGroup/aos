@@ -4,6 +4,7 @@
 
 #include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
+#include "absl/log/absl_log.h"
 
 #include "aos/containers/sized_array.h"
 #include "frc/control_loops/drivetrain/localizer_generated.h"
@@ -90,11 +91,12 @@ NominalCovariance() {
 }
 }  // namespace
 
-std::array<Localizer::CameraState, Localizer::kNumCameras>
+std::array<std::optional<Localizer::CameraState>, Localizer::kNumCameras>
 Localizer::MakeCameras(const CameraConstants &constants,
                        aos::EventLoop *event_loop) {
   ABSL_CHECK(constants.has_calibration());
-  std::array<Localizer::CameraState, Localizer::kNumCameras> cameras;
+  std::array<std::optional<Localizer::CameraState>, Localizer::kNumCameras>
+      cameras;
   for (const calibration::CameraCalibration *calibration :
        *constants.calibration()) {
     ABSL_CHECK(!calibration->has_turret_extrinsics())
@@ -103,22 +105,25 @@ Localizer::MakeCameras(const CameraConstants &constants,
     const std::string channel_name =
         absl::StrFormat("/camera%d/gray", calibration->camera_number());
     const size_t index = CameraIndexForName(channel_name);
-    // We default-construct the extrinsics matrix to all-zeros; use that to
-    // sanity-check whether we have populated the matrix yet or not.
-    ABSL_CHECK(cameras.at(index).extrinsics.norm() == 0)
+    ABSL_CHECK(!cameras.at(index).has_value())
         << "Got multiple calibrations for "
         << calibration->node_name()->string_view();
     ABSL_CHECK(calibration->has_fixed_extrinsics());
-    cameras.at(index).extrinsics =
+    cameras.at(index).emplace(
+        event_loop->MakeSender<VisualizationStatic>(channel_name),
         frc::control_loops::drivetrain::FlatbufferToTransformationMatrix(
-            *calibration->fixed_extrinsics());
-    cameras.at(index).debug_sender =
-        event_loop->MakeSender<VisualizationStatic>(channel_name);
+            *calibration->fixed_extrinsics()));
   }
-  for (const CameraState &camera : cameras) {
-    ABSL_CHECK(camera.extrinsics.norm() != 0)
-        << "Missing a camera calibration.";
+  size_t num_calibrated = 0;
+  for (size_t index = 0; index < cameras.size(); ++index) {
+    if (cameras.at(index).has_value()) {
+      ++num_calibrated;
+    } else {
+      ABSL_LOG(INFO) << "No calibration for " << kDetectionChannels.at(index)
+                     << ", ignoring detections from it.";
+    }
   }
+  ABSL_CHECK_GT(num_calibrated, 0u) << ": No camera calibrations found.";
   return cameras;
 }
 
@@ -148,44 +153,46 @@ Localizer::Localizer(aos::EventLoop *event_loop)
           event_loop_->MakeFetcher<frc::vision::swerve_localizer::Pose2d>(
               "/drivetrain")) {
   for (size_t camera_index = 0; camera_index < kNumCameras; ++camera_index) {
+    if (!cameras_.at(camera_index).has_value()) {
+      continue;
+    }
     const std::string_view channel_name = kDetectionChannels.at(camera_index);
     const aos::Channel *const channel =
         event_loop->GetChannel<frc::vision::TargetMap>(channel_name);
     ABSL_CHECK(channel != nullptr);
-    event_loop->MakeWatcher(
-        channel_name,
-        [this, camera_index](const frc::vision::TargetMap &targets) {
-          ABSL_CHECK(targets.has_target_poses());
-          ABSL_CHECK(targets.has_monotonic_timestamp_ns());
-          const aos::monotonic_clock::time_point orin_capture_time(
-              std::chrono::nanoseconds(targets.monotonic_timestamp_ns()));
-          if (orin_capture_time > event_loop_->context().monotonic_event_time) {
-            ABSL_VLOG(1) << "Rejecting image due to being from future at "
-                         << event_loop_->monotonic_now()
-                         << " with timestamp of " << orin_capture_time
-                         << " and event time pf "
-                         << event_loop_->context().monotonic_event_time;
-            cameras_.at(camera_index)
-                .rejection_counter.IncrementError(
-                    RejectionReason::IMAGE_FROM_FUTURE);
-            return;
-          }
-          auto debug_builder =
-              cameras_.at(camera_index).debug_sender.MakeStaticBuilder();
-          auto target_debug_list = debug_builder->add_targets();
-          // The static_length should already be 20.
-          ABSL_CHECK(target_debug_list->reserve(20));
-          for (const frc::vision::TargetPoseFbs *target :
-               *targets.target_poses()) {
-            ABSL_VLOG(1) << "Handling target from " << camera_index;
-            HandleTarget(camera_index, orin_capture_time, *target,
-                         target_debug_list->emplace_back());
-          }
-          StatisticsForCamera(cameras_.at(camera_index),
-                              debug_builder->add_statistics());
-          debug_builder.CheckOk(debug_builder.Send());
-          SendStatus();
-        });
+    event_loop->MakeWatcher(channel_name, [this, camera_index](
+                                              const frc::vision::TargetMap
+                                                  &targets) {
+      ABSL_CHECK(targets.has_target_poses());
+      ABSL_CHECK(targets.has_monotonic_timestamp_ns());
+      const aos::monotonic_clock::time_point orin_capture_time(
+          std::chrono::nanoseconds(targets.monotonic_timestamp_ns()));
+      if (orin_capture_time > event_loop_->context().monotonic_event_time) {
+        ABSL_VLOG(1) << "Rejecting image due to being from future at "
+                     << event_loop_->monotonic_now() << " with timestamp of "
+                     << orin_capture_time << " and event time pf "
+                     << event_loop_->context().monotonic_event_time;
+        cameras_.at(camera_index)
+            .value()
+            .rejection_counter.IncrementError(
+                RejectionReason::IMAGE_FROM_FUTURE);
+        return;
+      }
+      auto debug_builder =
+          cameras_.at(camera_index).value().debug_sender.MakeStaticBuilder();
+      auto target_debug_list = debug_builder->add_targets();
+      // The static_length should already be 20.
+      ABSL_CHECK(target_debug_list->reserve(20));
+      for (const frc::vision::TargetPoseFbs *target : *targets.target_poses()) {
+        ABSL_VLOG(1) << "Handling target from " << camera_index;
+        HandleTarget(camera_index, orin_capture_time, *target,
+                     target_debug_list->emplace_back());
+      }
+      StatisticsForCamera(cameras_.at(camera_index).value(),
+                          debug_builder->add_statistics());
+      debug_builder.CheckOk(debug_builder.Send());
+      SendStatus();
+    });
   }
 
   event_loop_->AddPhasedLoop([this](int) { SendOutput(); },
@@ -314,7 +321,7 @@ void Localizer::RejectImage(int camera_index, RejectionReason reason,
     builder->set_accepted(false);
     builder->set_rejection_reason(reason);
   }
-  cameras_.at(camera_index).rejection_counter.IncrementError(reason);
+  cameras_.at(camera_index).value().rejection_counter.IncrementError(reason);
 }
 
 // Only use april tags present in the target map; this method has also been used
@@ -390,7 +397,7 @@ void Localizer::HandleTarget(
     TargetEstimateDebugStatic *debug_builder) {
   t_ = event_loop_->context().monotonic_event_time;
   ++total_candidate_targets_;
-  ++cameras_.at(camera_index).total_candidate_targets;
+  ++cameras_.at(camera_index).value().total_candidate_targets;
   const uint64_t target_id = target.id();
 
   if (debug_builder == nullptr) {
@@ -428,7 +435,8 @@ void Localizer::HandleTarget(
   }
 
   const Transform &H_field_target = target_poses_.at(target_id);
-  const Transform &H_robot_camera = cameras_.at(camera_index).extrinsics;
+  const Transform &H_robot_camera =
+      cameras_.at(camera_index).value().extrinsics;
 
   const Transform H_camera_target = PoseToTransform(&target);
 
@@ -583,7 +591,7 @@ void Localizer::HandleTarget(
     observations_.CorrectKnownH(Eigen::Vector3d::Zero(), &U, corrector, R, t_);
   }
   ++total_accepted_targets_;
-  ++cameras_.at(camera_index).total_accepted_targets;
+  ++cameras_.at(camera_index).value().total_accepted_targets;
   ABSL_VLOG(1) << "new state " << ekf_.X_hat().transpose();
   if (debug_builder != nullptr) {
     debug_builder->set_correction_x(ekf_.X_hat()(StateIdx::kX) -
@@ -653,8 +661,13 @@ void Localizer::SendStatus() {
   auto builder = status_sender_.MakeBuilder();
   std::array<flatbuffers::Offset<CumulativeStatistics>, kNumCameras>
       stats_offsets;
+  // Write an entry for every camera slot, empty for cameras that aren't on the
+  // robot, so statistics[N] stays camera N for the plotters and web page.
   for (size_t ii = 0; ii < kNumCameras; ++ii) {
-    stats_offsets.at(ii) = StatisticsForCamera(cameras_.at(ii), builder.fbb());
+    stats_offsets.at(ii) =
+        cameras_.at(ii).has_value()
+            ? StatisticsForCamera(cameras_.at(ii).value(), builder.fbb())
+            : CumulativeStatistics::Builder(*builder.fbb()).Finish();
   }
   auto stats_offset =
       builder.fbb()->CreateVector(stats_offsets.data(), stats_offsets.size());

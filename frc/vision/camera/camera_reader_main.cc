@@ -1,11 +1,17 @@
+#include <optional>
+#include <string>
+#include <string_view>
+
 #include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
+#include "absl/log/absl_log.h"
 
 #include "aos/events/shm_event_loop.h"
 #include "aos/init.h"
 #include "frc/constants/constants_sender_lib.h"
 #include "frc/vision/camera/v4l2_reader.h"
 #include "frc/vision/camera_constants_generated.h"
+#include "frc/vision/util/vision_util_lib.h"
 
 ABSL_FLAG(std::string, config, "aos_config.json",
           "Path to the config file to use.");
@@ -16,6 +22,24 @@ ABSL_FLAG(int32_t, exposure, -1,
           "defers to the constants file.");
 
 namespace frc::vision {
+namespace {
+
+bool HasCalibration(const CameraConstants &constants,
+                    std::string_view node_name, int camera_number) {
+  if (!constants.has_calibration()) {
+    return false;
+  }
+  for (const calibration::CameraCalibration *calibration :
+       *constants.calibration()) {
+    if (calibration->node_name()->string_view() == node_name &&
+        calibration->camera_number() == camera_number) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
 
 void CameraReaderMain() {
   aos::FlatbufferDetachedBuffer<aos::Configuration> config =
@@ -27,6 +51,32 @@ void CameraReaderMain() {
 
   const frc::constants::ConstantsFetcher<CameraConstants> calibration_data(
       &event_loop);
+
+  // The config renames /camera to /cameraN for each reader, so resolve the
+  // channel the way the sender will to find N.
+  const aos::Channel *const channel =
+      event_loop.GetChannel<CameraImage>(absl::GetFlag(FLAGS_channel));
+  ABSL_CHECK(channel != nullptr)
+      << ": No CameraImage channel " << absl::GetFlag(FLAGS_channel);
+  const std::optional<uint16_t> camera_number =
+      CameraNumberFromChannel(channel->name()->str());
+  ABSL_CHECK(camera_number.has_value())
+      << ": Failed to parse camera number from "
+      << channel->name()->string_view();
+
+  // A camera with no calibration in the constants isn't on this robot, so
+  // don't touch the device.  Starter restarts autorestart apps even when they
+  // exit cleanly, so stay up and do nothing rather than exiting.  A camera
+  // that is calibrated but unplugged still fails loudly when opened below.
+  const std::string_view node_name = event_loop.node()->name()->string_view();
+  if (!HasCalibration(calibration_data.constants(), node_name,
+                      camera_number.value())) {
+    ABSL_LOG(INFO) << "No calibration for camera " << camera_number.value()
+                   << " on " << node_name
+                   << ", so it isn't on this robot.  Idling.";
+    event_loop.Run();
+    return;
+  }
 
   ABSL_CHECK(calibration_data.constants().has_default_camera_stream_settings())
       << ": Must provide camera stream settings for camera initialization.";

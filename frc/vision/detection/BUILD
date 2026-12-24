@@ -62,6 +62,7 @@ cuda_library(
         "//aos/events:shm_event_loop",
         "//frc/orin:gpu_apriltag_lib",
         "//frc/vision:camera_constants_fbs",
+        "//frc/vision/util:vision_util_lib",
         "//third_party:cudart",
         "//third_party/apriltag",
         "@com_google_absl//absl/flags:flag",
