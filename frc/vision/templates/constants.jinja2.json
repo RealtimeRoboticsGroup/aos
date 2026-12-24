@@ -22,9 +22,7 @@
       "data": {
         "calibration": [
           {% include 'frc/vision/constants/calibration_orin1-4646-0_cam-25-01_2025-03-06_09-08-48.json' %},
-          {% include 'frc/vision/constants/calibration_orin1-4646-1_cam-25-02_2025-02-02_21-25-24.json' %},
-          {% include 'frc/vision/constants/calibration_orin1-4646-2_cam-25-03_fake.json' %},
-          {% include 'frc/vision/constants/calibration_orin1-4646-3_cam-25-04_fake.json' %}
+          {% include 'frc/vision/constants/calibration_orin1-4646-1_cam-25-02_2025-02-02_21-25-24.json' %}
         ],
         "default_camera_stream_settings": {
           "image_width": 1600,
@@ -76,10 +74,7 @@
       "robot_name": "bot1",
       "data": {
         "calibration": [
-          {% include 'frc/vision/constants/calibration_orin1-1868-0_cam-25-11_1970-01-01_03-17-57.json'  %},
-          {% include 'frc/vision/constants/calibration_orin1-1868-1-fake.json' %},
-          {% include 'frc/vision/constants/calibration_orin1-1868-2-fake.json' %},
-          {% include 'frc/vision/constants/calibration_orin1-1868-3-fake.json' %}
+          {% include 'frc/vision/constants/calibration_orin1-1868-0_cam-25-11_1970-01-01_03-17-57.json' %}
         ],
         "default_camera_stream_settings": {
           "image_width": 1280,
