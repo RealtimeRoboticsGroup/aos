@@ -20,6 +20,11 @@ TEST(VisionUtilsTest, CameraNumberFromChannel) {
   ASSERT_EQ(CameraNumberFromChannel("/orin1"), std::nullopt);
   ASSERT_EQ(CameraNumberFromChannel("/camera1/gray").value(), 1);
   ASSERT_EQ(CameraNumberFromChannel("/camera2/gray").value(), 2);
+  ASSERT_EQ(CameraNumberFromChannel("/camera12").value(), 12);
+  ASSERT_EQ(CameraNumberFromChannel("/camera12/gray").value(), 12);
+  ASSERT_EQ(CameraNumberFromChannel("/cameraz"), std::nullopt);
+  ASSERT_EQ(CameraNumberFromChannel("/camera1z"), std::nullopt);
+  ASSERT_EQ(CameraNumberFromChannel("/camera/gray"), std::nullopt);
 }
 
 namespace {

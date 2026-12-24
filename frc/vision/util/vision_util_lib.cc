@@ -1,9 +1,12 @@
 #include "frc/vision/util/vision_util_lib.h"
 
+#include <limits>
 #include <numeric>
+#include <string_view>
 
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
 
 #include "aos/util/math.h"
@@ -50,17 +53,21 @@ cv::Mat CameraDistCoeffs(
 }
 
 std::optional<uint16_t> CameraNumberFromChannel(std::string camera_channel) {
-  if (camera_channel.find("/camera") == std::string::npos) {
+  constexpr std::string_view kCamera = "/camera";
+  const size_t start = camera_channel.find(kCamera);
+  if (start == std::string::npos) {
     return std::nullopt;
   }
-  // If the string doesn't end in /camera#, return nullopt
-  uint16_t cam_len = std::string("/camera").length();
-  if (camera_channel.length() < camera_channel.find("/camera") + cam_len + 1) {
+  // The number is everything up to the next '/', so "/camera12" is camera 12
+  // rather than 1, and "/cameraz" isn't a camera at all.
+  std::string_view number =
+      std::string_view(camera_channel).substr(start + kCamera.size());
+  number = number.substr(0, number.find('/'));
+  uint32_t camera_number;
+  if (!absl::SimpleAtoi(number, &camera_number) ||
+      camera_number > std::numeric_limits<uint16_t>::max()) {
     return std::nullopt;
   }
-
-  uint16_t camera_number = std::stoi(
-      camera_channel.substr(camera_channel.find("/camera") + cam_len, 1));
   return camera_number;
 }
 

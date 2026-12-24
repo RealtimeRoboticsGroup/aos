@@ -25,8 +25,9 @@ cv::Mat CameraDistCoeffs(
     const frc::vision::calibration::CameraCalibration *camera_calibration);
 
 // Get the camera number from a camera channel name, e.g., return 2 from
-// "/camera2".  Returns nullopt if string doesn't start with "/camera" or does
-// not have a number
+// "/camera2", "/camera2/gray", or "/orin1/camera2".  Returns nullopt if the
+// string doesn't contain "/camera" followed by a number up to the next '/' or
+// the end, e.g. for "/camera" or "/cameraz".
 std::optional<uint16_t> CameraNumberFromChannel(std::string camera_channel);
 
 // Return a calibration filename to save to based on the given data

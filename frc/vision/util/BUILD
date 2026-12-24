@@ -122,6 +122,7 @@ cc_library(
         "@ceres-solver//:ceres",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",
         "@eigen",
     ],
