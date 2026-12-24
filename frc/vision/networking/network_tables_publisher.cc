@@ -9,6 +9,7 @@
 #include "Eigen/Geometry"
 #include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
+#include "absl/log/absl_log.h"
 
 #include "aos/configuration.h"
 #include "aos/events/shm_event_loop.h"
@@ -33,6 +34,8 @@ ABSL_FLAG(std::string, server, "roborio",
 
 namespace frc::vision {
 
+// Returns the calibration for camera_number on node_name, or nullptr if the
+// constants have none, which means that camera isn't on this robot.
 const calibration::CameraCalibration *FindCameraCalibration(
     const CameraConstants &calibration_data, std::string_view node_name,
     int camera_number) {
@@ -45,8 +48,7 @@ const calibration::CameraCalibration *FindCameraCalibration(
     }
     return candidate;
   }
-  ABSL_LOG(FATAL) << ": Failed to find camera calibration for " << node_name
-                  << " and camera number " << camera_number;
+  return nullptr;
 }
 
 class NetworkTablesPublisher {
@@ -72,6 +74,11 @@ class NetworkTablesPublisher {
       const calibration::CameraCalibration *calibration =
           FindCameraCalibration(calibration_data_.constants(),
                                 event_loop->node()->name()->string_view(), i);
+      if (calibration == nullptr) {
+        ABSL_LOG(INFO) << "No calibration for camera " << i
+                       << ", ignoring detections from it.";
+        continue;
+      }
       ABSL_CHECK(calibration->has_fixed_extrinsics());
       ABSL_CHECK(calibration->fixed_extrinsics()->has_data());
       ABSL_CHECK_EQ(calibration->fixed_extrinsics()->data()->size(), 16u);

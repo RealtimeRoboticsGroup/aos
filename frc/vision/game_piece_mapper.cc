@@ -18,6 +18,8 @@ ABSL_FLAG(std::string, config, "aos_config.json",
 
 namespace frc::vision {
 
+// Returns the calibration for camera_number on node_name, or nullptr if the
+// constants have none, which means that camera isn't on this robot.
 const calibration::CameraCalibration *FindCameraCalibration(
     const CameraConstants &calibration_data, std::string_view node_name,
     int camera_number) {
@@ -30,8 +32,7 @@ const calibration::CameraCalibration *FindCameraCalibration(
     }
     return candidate;
   }
-  ABSL_LOG(FATAL) << ": Failed to find camera calibration for " << node_name
-                  << " and camera number " << camera_number;
+  return nullptr;
 }
 
 class GamePieceMapper {
@@ -45,19 +46,27 @@ class GamePieceMapper {
         localizer_output_fetcher_(
             event_loop_->MakeFetcher<frc::controls::LocalizerOutput>(
                 "/localizer")) {
+    const calibration::CameraCalibration *calibration =
+        FindCameraCalibration(calibration_data_.constants(),
+                              event_loop->node()->name()->string_view(), 1);
+    if (calibration == nullptr) {
+      // Without camera 1 there are no game piece detections to map.  Starter
+      // restarts autorestart apps even when they exit cleanly, so stay up and
+      // do nothing rather than exiting.
+      ABSL_LOG(INFO) << "No calibration for camera 1, so it isn't on this "
+                        "robot.  Idling.";
+      return;
+    }
+    ABSL_CHECK(calibration->has_fixed_extrinsics());
+    ABSL_CHECK(calibration->fixed_extrinsics()->has_data());
+    ABSL_CHECK_EQ(calibration->fixed_extrinsics()->data()->size(), 16u);
+    camera_calibration_ = calibration;
+
     event_loop_->MakeWatcher(
         "/camera1/coral",
         [this](const frc::vision::BoundingBoxes &bounding_boxes) {
           BoundingBoxes(bounding_boxes);
         });
-
-    const calibration::CameraCalibration *calibration =
-        FindCameraCalibration(calibration_data_.constants(),
-                              event_loop->node()->name()->string_view(), 1);
-    ABSL_CHECK(calibration->has_fixed_extrinsics());
-    ABSL_CHECK(calibration->fixed_extrinsics()->has_data());
-    ABSL_CHECK_EQ(calibration->fixed_extrinsics()->data()->size(), 16u);
-    camera_calibration_ = calibration;
   }
 
   void BoundingBoxes(const frc::vision::BoundingBoxes &bounding_boxes) {
@@ -162,7 +171,7 @@ class GamePieceMapper {
 
   aos::Sender<frc::vision::GamePieceLocationsStatic>
       game_piece_locations_sender_;
-  const calibration::CameraCalibration *camera_calibration_;
+  const calibration::CameraCalibration *camera_calibration_ = nullptr;
 
   const frc::constants::ConstantsFetcher<CameraConstants> calibration_data_;
 
